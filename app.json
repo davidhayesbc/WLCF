@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "WLCF Field Test",
+    "slug": "wlcf-field-test",
+    "version": "0.1.0",
+    "platforms": [
+      "android",
+      "ios"
+    ],
+    "orientation": "default",
+    "android": {
+      "package": "ca.whistlerlakes.wlcf.fieldtest",
+      "blockedPermissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "allowBackup": false
+    },
+    "ios": {
+      "bundleIdentifier": "ca.whistlerlakes.wlcf.fieldtest",
+      "supportsTablet": false
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Let WLCF check a location on this phone when you tap Check device GPS.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
+        }
+      ],
+      "expo-sqlite"
+    ],
+    "updates": {
+      "enabled": false
+    }
+  }
+}

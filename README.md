@@ -1,6 +1,6 @@
 # WLCF · Whistler Lakes field-app prototype
 
-**Status:** Planning only, 2026-11-28. No app, backend, sign-in, or workbook connection is implemented. The first implementation step is Milestone 1 below; no device milestone has been verified.
+**Status:** Milestone 1 Android/iOS preview source is in this repo. No backend, sign-in, or workbook connection is implemented. Real-phone verification is still pending. See [install and test instructions](design/milestone-1-test.md).
 
 [View the field and paper-entry UX walkthrough](design/field-ux.svg) · [Agent UX guide](AGENTS.md)
 

@@ -1,6 +1,6 @@
 # WLCF agent guidance
 
-Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [SVG walkthrough](design/field-ux.svg). This repo is at the planning stage; acceptance criteria are not evidence of implementation.
+Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [SVG walkthrough](design/field-ux.svg). Only Milestone 1 preview source is implemented; real-phone verification is pending. Acceptance criteria are not evidence of verification.
 
 ## Design priorities, in order
 
