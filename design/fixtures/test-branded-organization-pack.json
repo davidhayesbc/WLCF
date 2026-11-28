@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 2,
+  "packId": "test-alpine-lakes-network",
+  "revision": 1,
+  "environment": "test",
+  "synthetic": true,
+  "publishedAt": "2026-11-28T00:00:00Z",
+  "stations": [
+    {
+      "id": "TEST-DEMO-LAKE-DOCK",
+      "name": "TEST \u2014 Demo Lake Dock",
+      "lake": "Demo Lake (fictional)",
+      "revision": 1,
+      "effectiveDate": "2026-01-01",
+      "timeZone": "America/Vancouver",
+      "accessMode": "dock",
+      "siteInstructions": "Simulation only. Do not travel to this pin. Rehearse on shore with test readings.",
+      "pin": {
+        "latitude": 0,
+        "longitude": 0,
+        "source": "synthetic",
+        "use": "simulator-only"
+      },
+      "buoyStatus": "not-applicable",
+      "protocol": {
+        "id": "TEST-DEMO-PROFILE",
+        "revision": 1,
+        "suggestedDepthsM": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "parameters": [
+          {
+            "id": "temperature",
+            "unit": "\u00b0C"
+          },
+          {
+            "id": "dissolvedOxygen",
+            "unit": "mg/L"
+          }
+        ]
+      }
+    }
+  ],
+  "organization": {
+    "id": "test-alpine-lakes-network",
+    "displayName": "Alpine Lakes Network (fictional)"
+  },
+  "branding": {
+    "accent": "#103B51",
+    "logo": {
+      "mimeType": "image/png",
+      "base64": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABK0lEQVR42u2ayxHCMAxEHQ0F0A9VcKMFGqAIGqAALhRBMXQCVwbycRLZsb1PR2ZitE8rWZNJtz8c30E4LIgHAAAAAAAAAAAAAEBV8XredQF4iq8OwLd4LxDMgJqt7+ECU+z7LAC8kp46Z+3/WErxKSsnMQNiAa4BbamTXppcLvdYjorNFbNE/FJg1pKdNwVQw8BLBsCrumshLnk++y3gNSeKcYDHwPIUP/csU+z7IhahlNvinDNty+qX4CBr1fqxOZpi31f3PqAYALVVPyZfU7W+TAtMFc6Uqx8FoAXxYxq4BVSsP6TFFPtetgX6imrK1Q8hhE79S9Fd34+n67lZwY/LjWsQAAAAAAAAAAAWIRwwuAmORQ1b4u+2hwMAAABuARwAAAAAAAAA+I8PRw2Idhc2ijAAAAAASUVORK5CYII=",
+      "alt": "Fictional mountain and lake mark"
+    },
+    "icon": {
+      "mimeType": "image/png",
+      "base64": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABK0lEQVR42u2ayxHCMAxEHQ0F0A9VcKMFGqAIGqAALhRBMXQCVwbycRLZsb1PR2ZitE8rWZNJtz8c30E4LIgHAAAAAAAAAAAAAEBV8XredQF4iq8OwLd4LxDMgJqt7+ECU+z7LAC8kp46Z+3/WErxKSsnMQNiAa4BbamTXppcLvdYjorNFbNE/FJg1pKdNwVQw8BLBsCrumshLnk++y3gNSeKcYDHwPIUP/csU+z7IhahlNvinDNty+qX4CBr1fqxOZpi31f3PqAYALVVPyZfU7W+TAtMFc6Uqx8FoAXxYxq4BVSsP6TFFPtetgX6imrK1Q8hhE79S9Fd34+n67lZwY/LjWsQAAAAAAAAAAAWIRwwuAmORQ1b4u+2hwMAAABuARwAAAAAAAAA+I8PRw2Idhc2ijAAAAAASUVORK5CYII=",
+      "alt": "Fictional mountain and lake mark"
+    }
+  }
+}
