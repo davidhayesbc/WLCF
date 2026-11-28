@@ -43,7 +43,10 @@ jobs:
       - run: npm run typecheck && npm test
       - name: Install Android build tools
         run: |
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+          set -euo pipefail
+          sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n1)"
+          test -x "$sdkmanager"
+          "$sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
       - name: Generate native project and package offline JavaScript
         run: |
           npx --no-install expo prebuild --platform android --no-install
