@@ -1,6 +1,6 @@
 # WLCF · Whistler Lakes field-app prototype
 
-**Status:** Milestone 1 Android/iOS preview source is in this repo. No backend, sign-in, or workbook connection is implemented. Real-phone verification is still pending. See [install and test instructions](design/milestone-1-test.md).
+**Status:** Milestone 1 Android/iOS preview source is in this repo. The optional Google sign-in preview requires a configured client and signing setup; no shared backend, invitation enforcement, or workbook connection is implemented. Real-phone verification is still pending. See [install and test instructions](design/milestone-1-test.md).
 
 [View the field and paper-entry UX walkthrough](design/field-ux.svg) · [Agent UX guide](AGENTS.md)
 
@@ -44,11 +44,13 @@ Pilot checks: open the Lost dock instructions with no internet or basemap, and r
 
 ## Pilot sign-in
 
+**Next phone checkpoint:** [Google sign-in preview](design/google-sign-in-preview.md) verifies the native account chooser separately from shared access. Offline capture is unchanged and there is no server session.
+
 **Pilot direction: Sign in with Google using the account the volunteer already uses for Drive.** Existing editors can use accounts outside the Foundation domain, so do not require an `@whistlerlakes.ca` address or a new mailbox. WLCF invites named accounts and assigns recorder or reviewer roles. Historical Drive editor access does not automatically grant app access. Test an invited account with a non-Gmail address before making Google the only sign-in route; if it cannot sign in, evaluate an invited email-link or code fallback.
 
 - **On shore:** sign in once for shared sync, using the same Google account as the invitation. For an uninvited or wrong account, show **Switch Google account** and a short explanation. Station pack import and the synthetic local demo do not require sign-in. The station pack never carries permissions or credentials.
 - **On the water:** capture, pause and save offline. If sign-in expires, hold the upload without discarding the draft. On reconnect show **Sign in to send** and resume the queue after the original recorder signs in. Another account on a shared device must not inherit the first recorder's draft.
-- **Role separation:** authenticate and enforce roles on the backend before any shared data access, upload, review or export. Volunteer Google sign-in identifies the recorder; it does not give the app permission to edit that person's Drive files or require direct Sheet access. No authentication or shared integration is implemented yet.
+- **Role separation:** authenticate and enforce roles on the backend before any shared data access, upload, review or export. Volunteer Google sign-in identifies the recorder; it does not give the app permission to edit that person's Drive files or require direct Sheet access. The preview exercises Google identity on the device only. Shared authentication, authorization and integration are not implemented yet.
 
 ## Offline entry from paper
 

@@ -10,6 +10,9 @@ import { loadDraft, migrate, saveDraft } from './src/storage';
 import { deviceLocation, type DeviceResult } from './src/device-location';
 import { distanceMetres, fixQuality, simulateFix } from './src/location-model';
 import pack from './fixtures/test-station-pack.json';
+import { GoogleSigninButton } from '@react-native-google-signin/google-signin';
+import { googleSignInEnabled, signInGoogle, signOutGoogle } from './src/google-account';
+import type { PreviewAccount } from './src/google-account-model';
 
 const station = pack.stations[0];
 const INK = '#102b38';
@@ -112,6 +115,57 @@ function GpsCheck({ back }: { back: () => void }) {
   </Frame>;
 }
 
+function AccountCheck({ account, setAccount, back }: {
+  account: PreviewAccount | null;
+  setAccount: (value: PreviewAccount | null) => void;
+  back: () => void;
+}) {
+  const request = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  async function run(action: () => Promise<void>) {
+    if (request.current) return;
+    request.current = true;
+    setBusy(true);
+    setMessage('');
+    try { await action(); }
+    finally { setBusy(false); request.current = false; }
+  }
+
+  return <Frame>
+    <Text accessibilityRole="header" style={s.title}>Google sign-in preview</Text>
+    <Text style={s.body}>Sign-in is optional and needs internet. It does not grant access to the Foundation, Drive or Sheets. Your demo draft stays on this phone.</Text>
+    {!googleSignInEnabled ? <Text style={s.status}>Google sign-in is not configured in this build.</Text> : <>
+      {account ? <View style={s.card}>
+        <Text style={s.body}>Google account for this app session: {account.email}</Text>
+        <Text style={s.body}>To choose a different account, sign out and sign in again.</Text>
+        <Button title="Sign out of WLCF" disabled={busy} action={() => void run(async () => {
+          if (await signOutGoogle()) {
+            setAccount(null);
+            setMessage('Signed out. Your offline draft was not changed.');
+          } else setMessage('Could not sign out. Try again.');
+        })} />
+      </View> : <GoogleSigninButton accessibilityLabel="Sign in with Google" size={GoogleSigninButton.Size.Wide}
+        style={{ minHeight: 52, alignSelf: 'flex-start' }} disabled={busy} onPress={() => void run(async () => {
+          const outcome = await signInGoogle();
+          if (outcome.state === 'signed-in') {
+            setAccount(outcome.account);
+          } else {
+            setMessage({
+              cancelled: 'Sign-in cancelled. You can continue without an account.',
+              unavailable: 'Google Play services is not available. You can continue without an account.',
+              unconfigured: 'Google sign-in is not configured in this build.',
+              failed: 'Could not sign in. Check your connection or try another account.',
+            }[outcome.state]);
+          }
+        })} />}
+      {busy && <Text accessibilityLiveRegion="polite" style={s.status}>Waiting for Google…</Text>}
+      {!!message && <Text accessibilityLiveRegion="polite" style={s.body}>{message}</Text>}
+    </>}
+    <Button title="Back to Demo Lake" action={back} secondary disabled={busy} />
+  </Frame>;
+}
+
 function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
   const [draft, setDraft] = useState<Draft | null>(initial);
   const current = useRef(draft);
@@ -119,7 +173,8 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
   const writes = useRef(0);
   const transition = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [screen, setScreen] = useState<'home' | 'visit' | 'gps'>('home');
+  const [screen, setScreen] = useState<'home' | 'visit' | 'gps' | 'account'>('home');
+  const [account, setAccount] = useState<PreviewAccount | null>(null);
   const [save, setSave] = useState<'idle' | 'saving' | 'saved' | 'failed'>(initial ? 'saved' : 'idle');
   const [validation, setValidation] = useState(false);
   const focus = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -176,6 +231,7 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
   const saveText = { idle: '', saving: 'Saving on this phone…', saved: 'Saved on this phone',
     failed: 'Could not save on this phone. Keep the app open and retry.' }[save];
 
+  if (screen === 'account') return <AccountCheck account={account} setAccount={setAccount} back={() => setScreen('home')} />;
   if (screen === 'gps') return <GpsCheck back={() => setScreen('home')} />;
   if (screen === 'home' || !draft) return <Frame>
     <Text accessibilityRole="header" style={s.title}>Whistler Lakes</Text>
@@ -186,6 +242,7 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
     <Button title={draft ? (draft.complete ? 'View saved demo' : 'Resume demo') : 'Start demo visit'}
       disabled={busy} action={() => draft ? setScreen('visit') : void changeStep(newDraft(), () => setScreen('visit'))} />
     <Button title="Open device GPS check" secondary action={() => setScreen('gps')} disabled={busy} />
+    <Button title="Google sign-in preview" secondary action={() => setScreen('account')} disabled={busy} />
   </Frame>;
 
   const depth = DEPTHS[draft.step];
