@@ -5,11 +5,6 @@ on:
     workflows: [Android preview APK]
     types: [completed]
     branches: [main]
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/preview-release.yml'
-  workflow_dispatch:
 
 permissions: {}
 
@@ -17,23 +12,18 @@ jobs:
   publish:
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name != 'workflow_run' ||
-       github.event.workflow_run.conclusion == 'success')
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: read
       contents: write
     concurrency:
-      group: wlcf-preview-${{ github.event.workflow_run.id || '46171988945' }}
+      group: wlcf-preview-${{ github.event.workflow_run.id }}
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_RUN_ID: ${{ github.event.workflow_run.id || '46171988945' }}
-      # For first-time publication, reuse the exact APK testers already received.
-      BOOTSTRAP_SHA: 6e9121efaabef9b9b0ced54d0b7bdbbc8dc22164
-      BOOTSTRAP_ARTIFACT: '15274307034'
-      BOOTSTRAP_DIGEST: sha256:c11ddd278b86fb6eeca94ec4be534c3f6f4485a137c3cb5f1b0e92f2d77ef36f
+      SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
       BUILD_WORKFLOW_ID: '433926946'
     steps:
       - name: Publish verified ARM64 Android prerelease
@@ -53,7 +43,10 @@ jobs:
           ' <<<"$run" >/dev/null
           sha="$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' <<<"$run")"
           number="$(jq -er '.run_number | select(type == "number" and . > 0)' <<<"$run")"
-          tag="preview-m1-${number}-${sha:0:12}"
+          core="$(gh api "$api/contents/app.json?ref=$sha" --jq .content | base64 --decode | jq -er '.expo.version | select(type == "string")')"
+          [[ "$core" =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
+          version="${core}-preview.${number}"
+          tag="v$version"
           dir="$(mktemp -d)"
           trap 'rm -rf -- "$dir"' EXIT
           existing=false
@@ -63,8 +56,7 @@ jobs:
             cat "$dir/lookup.err" >&2
             exit 1
           fi
-          # The initial artifact eventually expires. On a later bootstrap rerun, check
-          # the already-published release rather than trying to fetch an expired artifact.
+          # A retry must not replace an already-published version.
           if [[ "$existing" == true ]]; then
             jq -e --arg sha "$sha" --arg tag "$tag" '
               .tag_name == $tag and .target_commitish == $sha and .draft == false and .prerelease == true and
@@ -83,12 +75,9 @@ jobs:
               select(length == 1) | .[0]')"
           id="$(jq -er '.id | select(type == "number" and . > 0)' <<<"$artifact")"
           digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$artifact")"
-          if [[ "$GITHUB_EVENT_NAME" != workflow_run || "$SOURCE_RUN_ID" == 46171988945 ]]; then
-            [[ "$sha" == "$BOOTSTRAP_SHA" && "$id" == "$BOOTSTRAP_ARTIFACT" && "$digest" == "$BOOTSTRAP_DIGEST" ]]
-          fi
           gh api "$api/actions/artifacts/$id/zip" > "$dir/artifact.zip"
           printf '%s  %s\n' "${digest#sha256:}" "$dir/artifact.zip" | sha256sum -c -
-          for file in WLCF-Milestone-1.apk build.txt SHA256SUMS signing.txt permissions.txt; do
+          for file in WLCF-Milestone-1.apk build.txt SHA256SUMS signing.txt permissions.txt badging.txt; do
             unzip -p "$dir/artifact.zip" "$file" > "$dir/$file"
             test -s "$dir/$file"
           done
@@ -102,6 +91,10 @@ jobs:
           grep -Fx 'Verified using v3 scheme (APK Signature Scheme v3): true' "$dir/signing.txt"
           cert="$(sed -nE 's/^(Signer #1|V3[.]0 Signer:) certificate SHA-256 digest: ([0-9a-f]{64})$/\2/p' "$dir/signing.txt")"
           [[ "$cert" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$cert" == c6adc9ea21a1f549e679649f84386fbbd4c2a7b71d0a1dfeca57de04c69ad4eb ]]
+          grep -Fx "Version: $version" "$dir/build.txt"
+          grep -Fx "Android versionCode: $number" "$dir/build.txt"
+          grep -F "package: name='ca.whistlerlakes.wlcf.fieldapp' versionCode='$number' versionName='$version'" "$dir/badging.txt"
           grep -Fx 'package: ca.whistlerlakes.wlcf.fieldapp' "$dir/permissions.txt"
           grep -F 'android.permission.ACCESS_FINE_LOCATION' "$dir/permissions.txt"
           grep -F 'android.permission.ACCESS_COARSE_LOCATION' "$dir/permissions.txt"
@@ -115,19 +108,14 @@ jobs:
           **Install:** download \`WLCF-Milestone-1.apk\` under Assets. [Phone test checklist](https://github.com/$GITHUB_REPOSITORY/blob/main/design/milestone-1-test.md).
 
           Built and verified by [Android preview APK run $SOURCE_RUN_ID](https://github.com/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID) from \`$sha\`.
+          App version: $version (Android versionCode: $number)
           Signing certificate fingerprint (SHA-256): $cert
           NOTES
-          if grep -Fxq 'Signing: persistent preview key' "$dir/build.txt"; then
-            printf '\nSigned with the persistent WLCF preview key. In-place updates require a previous build signed with the same key.\n' >> "$dir/notes.md"
-          elif grep -Fxq 'Signing: one-off key; can install fresh, cannot update across runs' "$dir/build.txt"; then
-            printf '\nThis build uses a one-off signing key. Install it fresh. Other releases may require uninstalling this preview, which removes its local drafts.\n' >> "$dir/notes.md"
-          else
-            echo 'Unrecognized signing mode' >&2
-            exit 1
-          fi
+          grep -Fx 'Signing: persistent preview key' "$dir/build.txt"
+          printf '\nSigned with the persistent WLCF key. In-place updates require the same package and signing key.\n' >> "$dir/notes.md"
           page="$(gh release create "$tag" "$dir/WLCF-Milestone-1.apk" "$dir/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --target "$sha" --prerelease --latest=false \
-            --title "WLCF Android preview · Milestone 1 · Build $number" --notes-file "$dir/notes.md")"
+            --title "WLCF Android $tag · Milestone 1" --notes-file "$dir/notes.md")"
           curl --fail --silent --show-error --location --retry 4 "$page" -o /dev/null
           curl --fail --silent --show-error --location --retry 4 \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/WLCF-Milestone-1.apk" -o "$dir/public.apk"

@@ -85,6 +85,9 @@ jobs:
           fi
           unzip -Z1 dist/WLCF-Milestone-1.apk | grep -Fx 'assets/index.android.bundle'
           unzip -Z1 dist/WLCF-Milestone-1.apk | grep -E '^lib/arm64-v8a/[^/]+[.]so$'
+          version="$(node scripts/prepare-unsigned-android.mjs --version)"
+          "$tools/aapt2" dump badging dist/WLCF-Milestone-1.apk > dist/badging.txt
+          grep -F "package: name='ca.whistlerlakes.wlcf.fieldapp' versionCode='$GITHUB_RUN_NUMBER' versionName='$version'" dist/badging.txt
           "$tools/aapt2" dump permissions dist/WLCF-Milestone-1.apk > dist/permissions.txt
           grep -Fx 'package: ca.whistlerlakes.wlcf.fieldapp' dist/permissions.txt
           grep -F android.permission.ACCESS_FINE_LOCATION dist/permissions.txt
@@ -94,7 +97,7 @@ jobs:
             exit 1
           fi
           (cd dist && sha256sum WLCF-Milestone-1.apk > SHA256SUMS)
-          printf 'Commit: %s\nRun: %s (attempt %s)\nSigning: %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$signing" > dist/build.txt
+          printf 'Commit: %s\nRun: %s (attempt %s)\nSigning: %s\nVersion: %s\nAndroid versionCode: %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$signing" "$version" "$GITHUB_RUN_NUMBER" > dist/build.txt
           cat dist/build.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

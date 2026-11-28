@@ -6,6 +6,10 @@
 
 **Architecture decision:** No custom backend server. Capture works offline without sign-in. The first [storage provider](design/storage-providers.md) sends explicitly submitted visits directly to an authorized Google Sheet once the app has connectivity. Keep versioned file export as a fallback and review separate from delivery.
 
+## Android preview versions
+
+`expo.version` in `app.json` is the shared `MAJOR.MINOR.PATCH` base. CI builds Android previews as `MAJOR.MINOR.PATCH-preview.N` (APK version name and GitHub tag `vMAJOR.MINOR.PATCH-preview.N`). `N` is the Android workflow run number and is also Android's increasing integer `versionCode`. Keep the build workflow's run-number sequence when changing the base version. Reruns use the original version and do not replace a published APK. Older releases keep their existing tags. The iOS version is unchanged.
+
 ## Problem and goals
 
 Volunteers monitor Alpha, Alta, Green, Lost and Nita lakes. The routine target is roughly one visit every two weeks during the monitoring season, with cadence and site-specific procedures set by the program. Today, readings are recorded in workbooks with one tab per visit. The prototype should let a volunteer capture a visit once on iOS or Android, then let a reviewer use the same record for the current website temperature feed and the season-end workbook.
