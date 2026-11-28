@@ -1,4 +1,4 @@
-# Create the Google Cloud project for the WLCF Sheets pilot
+# Google Cloud setup for the WLCF Sheets pilot
 
 This is a one-time setup for the person administering the app, not for each volunteer. The offline app and Milestone 1 preview do not need a Google Cloud project or a Google login. The project will register the mobile app and enable the APIs for the planned direct Sheets connection. It is not a server to deploy, and creating it does not connect the app to a workbook.
 
@@ -10,12 +10,20 @@ This is a one-time setup for the person administering the app, not for each volu
 4. Click **Create**. Select the new project in the console's project picker. In [Manage Resources](https://console.cloud.google.com/cloud-resource-manager), confirm the project is under the expected organization and copy its **Project ID** (not the display name or numeric project number).
 5. Optional now: with that project selected, open the [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com) and click **Enable**. If it already shows **Manage**, it is enabled. [The Sheets API has no additional usage charge](https://developers.google.com/workspace/sheets/api/limits#pricing). Leave billing, Firebase, service accounts, API keys and OAuth clients alone at this stage.
 
-**Stop here.** Share the Project ID with the person setting up the integration. Do not send passwords, tokens, client secrets, signing keys, or private workbook links in a public issue or commit.
+## Configure consent for the pilot
 
-## When the Sheets integration is ready to test
+1. With the test project selected, open [Google Auth Platform → Branding](https://console.cloud.google.com/auth/branding). Click **Get started** if it hasn't been configured. Use **WLCF Field App Test** for the app name and a Foundation-monitored email for support and developer contact. Follow the prompts to create the consent configuration. See [Google's consent setup guide](https://developers.google.com/workspace/guides/configure-oauth-consent).
+2. In **Audience**, select **External** and keep the publishing status at **Testing**. Under **Test users → Add users**, add the exact Google account you'll use on the test phone. Add other pilot accounts only as needed. This allows existing personal Google accounts. **Internal** excludes users outside the organization. **Personal** is a one-way choice for a single user, so don't use it for the pilot. Do not publish the app. [Google's Testing rules](https://support.google.com/cloud/answer/15549945) also mean testers can expect to reconnect after seven days when authorizing file access.
+3. In **Data Access → Add or Remove Scopes**, add `https://www.googleapis.com/auth/drive.file` and save. This is [per-file authorization](https://developers.google.com/workspace/sheets/api/scopes), not permission to read or write the entire Drive. Listing the scope doesn't itself grant access to any workbook.
 
-- Configure the [Google Auth Platform audience](https://support.google.com/cloud/answer/15544987) as **External**, leave it in **Testing**, and add the specific pilot Google accounts as test users. Volunteers can use their existing Google accounts. **Internal** excludes accounts outside the Foundation; **Personal** is a one-way choice and is not appropriate for this pilot. Do not publish the OAuth app for the initial test.
-- OAuth client registration and any Drive or Picker API setup are separate steps. Configure them for the actual Android and iOS preview builds, not the earlier identity-only draft. The planned authorization is for the selected file, not the volunteer's entire Drive.
-- Use a separate, restricted, native Google Sheet containing only synthetic data. Share it only with named pilot editors. Being an OAuth test user does not grant workbook access, and having workbook edit access does not authorize the app. Keep the existing field workbooks and website unchanged. See the [storage provider contract](storage-providers.md) for routing and safety checks.
+## Prepare a sandbox workbook
+
+1. Create a blank native Google Sheet named **WLCF Sandbox**, separate from the existing monitoring workbooks. Leave general access **Restricted** and put only synthetic data in it.
+2. Give the exact test Google account **Editor** access if it does not already own the Sheet. Being an OAuth test user does not grant workbook access, and being a workbook editor does not authorize the app. When supported by a test build, the user must still select and authorize that specific file.
+3. Keep the workbook link private. Do not touch live monitoring workbooks, the public temperature feed or the BCLSS submission path. See the [storage provider contract](storage-providers.md) for routing and delivery checks.
+
+## Stop before creating OAuth clients
+
+Share the **Project ID** and whether the permanent Android preview signing key is set up with the person building the integration. Do not send the key, passwords, OAuth secrets or tokens. The Android client must match the **package name and signing certificate SHA-1 of the APK actually being tested**. Register clients for the actual Android and iOS builds, not the older identity-only draft. Drive and Picker API setup, if needed, belongs with that integration. The Milestone 1 APK does not write to Sheets.
 
 Google reference: [Create and manage projects](https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects).
