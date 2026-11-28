@@ -1,3 +1,5 @@
+import { validVisitDetails, type VisitDetails } from './visit-details.ts';
+
 export const DEPTHS = [0, 1] as const;
 export type DepthIndex = 0 | 1;
 export type Reading = { temperature: string; oxygen: string };
@@ -8,14 +10,15 @@ export type Draft = {
   step: DepthIndex;
   readings: [Reading, Reading];
   complete: boolean;
+  details?: VisitDetails; // Older drafts have no visit details.
   simulation: 'none' | 'good' | 'weak' | 'unavailable';
 };
 
-export function newDraft(): Draft {
+export function newDraft(initials = ''): Draft {
   return {
     version: 1, stationId: 'TEST-DEMO-LAKE-DOCK', stationRevision: 1, step: 0,
     readings: [{ temperature: '', oxygen: '' }, { temperature: '', oxygen: '' }],
-    complete: false, simulation: 'none',
+    details: initials ? { initials } : {}, complete: false, simulation: 'none',
   };
 }
 
@@ -47,6 +50,7 @@ export function isDraft(value: unknown): value is Draft {
   if (!value || typeof value !== 'object') return false;
   const d = value as Draft;
   return d.version === 1 && d.stationId === 'TEST-DEMO-LAKE-DOCK' && d.stationRevision === 1 &&
+    (d.details === undefined || validVisitDetails(d.details)) &&
     (d.step === 0 || d.step === 1) && typeof d.complete === 'boolean' &&
     ['none', 'good', 'weak', 'unavailable'].includes(d.simulation) &&
     Array.isArray(d.readings) && d.readings.length === 2 &&

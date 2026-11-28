@@ -18,3 +18,9 @@ Android signing: WLCF's standalone preview package is separate from any future l
 5. With two APKs signed by the same persistent preview key, save a draft in the earlier build and install the newer build **over** it. Check the draft without clearing storage. Verify the same update behavior on iOS with the same identity. This cannot pass with two separately one-off-signed Android builds.
 
 Report device/OS and build, scenario pass/fail, and the non-sensitive fix status or reported accuracy only. Do not report coordinates. An APK artifact or passing host tests do not satisfy the real-device gate.
+
+### Field-form preview
+
+From the test home, open **Visit details** (it also opens when creating a new demo). While offline, fill synthetic visit information, record **0** for cloud cover with a separate smoke-haze note, select standard wind conditions, and use **Other** for a mixed water surface. Enter two Secchi depths and verify the displayed average; test an average-only record separately. Leave an instrument unit blank if unknown. Pause, force-close after the saved status, reopen **Visit details**, and verify raw values and blank fields survived. Then open the depth profile and confirm the original readings were not changed. No metadata or readings are uploaded.
+
+For a fresh demo, set made-up **Volunteer initials** in **App setup** before starting a visit. After saving the visit, change the setup initials and verify the existing visit still shows the original ones. Previously saved drafts can be opened without having initials assigned retroactively.

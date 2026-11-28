@@ -9,6 +9,7 @@ on:
       - 'src/**'
       - 'modules/**'
       - 'fixtures/**'
+      - 'design/fixtures/test-wlcf-organization-pack.json'
       - 'tests/**'
       - 'package*.json'
       - 'app.json'
@@ -100,6 +101,7 @@ jobs:
           (cd dist && sha256sum WLCF-Milestone-1.apk > SHA256SUMS)
           printf 'Commit: %s\nRun: %s (attempt %s)\nSigning: %s\nVersion: %s\nAndroid versionCode: %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$signing" "$version" "$GITHUB_RUN_NUMBER" > dist/build.txt
           printf '%s\n' 'Google sandbox: read-only access check' >> dist/build.txt
+          printf '%s\n' 'Field details: offline' >> dist/build.txt
           cat dist/build.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

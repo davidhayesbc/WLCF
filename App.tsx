@@ -8,10 +8,12 @@ import { requireOptionalNativeModule } from 'expo';
 import { sandboxFileId } from './src/google-sandbox-input';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { advance, DEPTHS, editReading, newDraft, type DepthIndex, type Draft, type Reading } from './src/model';
-import { loadDraft, migrate, saveDraft } from './src/storage';
+import { loadDraft, loadVolunteerInitials, migrate, saveDraft, saveVolunteerInitials } from './src/storage';
 import { deviceLocation, type DeviceResult } from './src/device-location';
 import { distanceMetres, fixQuality, simulateFix } from './src/location-model';
 import pack from './fixtures/test-station-pack.json';
+import organizationExample from './design/fixtures/test-wlcf-organization-pack.json';
+import { detailGroups, detailWarning, optionsFor, secchiAverage, type DetailField, type DetailKey, type VisitDetails } from './src/visit-details';
 
 const station = pack.stations[0];
 const INK = '#102b38';
@@ -177,15 +179,117 @@ function GoogleSandbox({ back }: { back: () => void }) {
   </Frame>;
 }
 
-function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
+function DetailFieldInput({ field, value, edit, disabled }: {
+  field: DetailField; value: string; edit: (value: string) => void; disabled: boolean;
+}) {
+  const options = 'optionKey' in field ? optionsFor(field.key, organizationExample.fieldOptions) : null;
+  const [expanded, setExpanded] = useState(false);
+  const [custom, setCustom] = useState(!!options && value !== '' && !options.includes(value));
+  const hint = 'hint' in field ? field.hint : '';
+  const warning = detailWarning(field, value);
+  if ('readOnly' in field) return <View style={s.detailField}>
+    <Text style={s.label}>{field.label}</Text>
+    <Text style={s.body}>{value || 'Not recorded on this visit'}</Text>
+    <Text style={s.body}>{hint}</Text>
+  </View>;
+  return <View style={s.detailField}>
+    <Text style={s.label}>{field.label}</Text>
+    {hint !== '' && <Text style={s.body}>{hint}</Text>}
+    {options && <>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${field.label}: ${value || 'Not recorded'}`}
+        accessibilityState={{ expanded, disabled }} disabled={disabled} onPress={() => setExpanded(v => !v)}
+        style={[s.button, s.secondary, disabled && s.dim]}>
+        <Text style={[s.buttonText, s.secondaryText]}>{value || 'Not recorded'} {expanded ? '▴' : '▾'}</Text>
+      </Pressable>
+      {expanded && <View style={s.detailField}>
+        {['', ...options].map(option => <Pressable key={option} accessibilityRole="button"
+          accessibilityState={{ selected: option === value, disabled }} disabled={disabled}
+          style={[s.button, s.secondary, option === value && s.choiceSelected]}
+          onPress={() => { setCustom(false); setExpanded(false); edit(option); }}>
+          <Text style={[s.buttonText, s.secondaryText]}>{option || 'Not recorded'}</Text>
+        </Pressable>)}
+        {'allowCustom' in field && <Button title="Other: enter observation" secondary disabled={disabled}
+          action={() => { setExpanded(false); setCustom(true); }} />}
+      </View>}
+    </>}
+    {(!options || custom) && <TextInput accessibilityLabel={options ? `${field.label}, custom observation` : field.label}
+      value={value} maxLength={256} editable={!disabled} autoCorrect={false}
+      keyboardType={'kind' in field ? (Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric') : 'default'}
+      onChangeText={edit} style={s.input} />}
+    {warning && <Text style={s.warning}>{warning}</Text>}
+  </View>;
+}
+
+function Details({ details, section, setSection, edit, saveText, failed, retry, busy, resume, pause }: {
+  details: VisitDetails; section: number; setSection: (index: number) => void;
+  edit: (key: DetailKey, value: string) => void; saveText: string; failed: boolean; retry: () => void;
+  busy: boolean; resume: () => void; pause: () => void;
+}) {
+  const group = detailGroups[section]!;
+  const average = secchiAverage(details);
+  return <Frame key={section}>
+    <Text accessibilityRole="header" style={s.title}>Visit details</Text>
+    <Text style={s.body}>Use made-up data. Leave unknown fields blank; none of these fields block saving.</Text>
+    <Text accessibilityLiveRegion="polite" style={failed ? s.warning : s.status}>{saveText}</Text>
+    <Button title="Pause visit" action={pause} secondary disabled={busy} />
+    {failed && <Button title="Retry local save" action={retry} secondary disabled={busy} />}
+    <Text accessibilityRole="header" style={s.lead}>{group.title} · {section + 1} of {detailGroups.length}</Text>
+    <View style={s.card}>
+      {group.fields.map(field => <DetailFieldInput key={field.key} field={field} value={details[field.key] ?? ''}
+        edit={value => edit(field.key, value)} disabled={busy} />)}
+      {section === 2 && average !== null && <Text style={s.status}>Calculated Secchi average: {average} m</Text>}
+    </View>
+    {section < detailGroups.length - 1
+      ? <Button title={`Next: ${detailGroups[section + 1]!.title}`} action={() => setSection(section + 1)} disabled={busy} />
+      : <Button title="Save & return to depth readings" action={resume} disabled={busy} />}
+    {section > 0 && <Button title={`Back: ${detailGroups[section - 1]!.title}`} action={() => setSection(section - 1)} secondary disabled={busy} />}
+    {section < detailGroups.length - 1 && <Button title="Save & go to depth readings" action={resume} secondary disabled={busy} />}
+  </Frame>;
+}
+
+function AppSetup({ initial, save, back }: { initial: string; save: (value: string) => Promise<void>; back: () => void }) {
+  const [value, setValue] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const saving = useRef(false);
+  async function commit() {
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    setFailed(false);
+    try {
+      await save(value.trim());
+      back();
+    } catch {
+      setFailed(true);
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+  return <Frame>
+    <Text accessibilityRole="header" style={s.title}>App setup</Text>
+    <Text style={s.body}>Set volunteer initials once for new visits. This stays on this phone. Changing it does not edit existing visits. Use made-up initials for the demo.</Text>
+    <Text style={s.label}>Volunteer initials</Text>
+    <TextInput accessibilityLabel="Volunteer initials" value={value} maxLength={24} autoCapitalize="characters"
+      autoCorrect={false} editable={!busy} onChangeText={setValue} style={s.input} />
+    {failed && <Text accessibilityLiveRegion="polite" style={s.warning}>Could not save initials. Use up to 24 characters and try again.</Text>}
+    <Button title="Save app setup" action={() => void commit()} disabled={busy} />
+    <Button title="Back without saving" action={back} secondary disabled={busy} />
+  </Frame>;
+}
+
+function Demo({ db, initial, initialInitials }: { db: SQLiteDatabase; initial: Draft | null; initialInitials: string }) {
+  const [initials, setInitials] = useState(initialInitials);
   const [draft, setDraft] = useState<Draft | null>(initial);
   const current = useRef(draft);
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
   const writes = useRef(0);
   const transition = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [screen, setScreen] = useState<'home' | 'visit' | 'gps' | 'google'>('home');
+  const [screen, setScreen] = useState<'home' | 'visit' | 'gps' | 'google' | 'details' | 'setup'>('home');
   const [save, setSave] = useState<'idle' | 'saving' | 'saved' | 'failed'>(initial ? 'saved' : 'idle');
+  const [detailSection, setDetailSection] = useState(0);
   const [validation, setValidation] = useState(false);
   const focus = useRef<React.ComponentRef<typeof TextInput>>(null);
 
@@ -231,6 +335,17 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
     void persist(next);
   }
 
+  function editDetail(key: DetailKey, value: string) {
+    if (transition.current || !current.current) return;
+    const updated = { ...current.current, details: { ...current.current.details, [key]: value } };
+    setCurrent(updated);
+    void persist(updated);
+  }
+
+  function leaveDetails(target: 'home' | 'visit') {
+    if (current.current) void changeStep(current.current, () => setScreen(target));
+  }
+
   function nextDepth() {
     if (transition.current || !current.current) return;
     const next = advance(current.current);
@@ -241,6 +356,14 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
   const saveText = { idle: '', saving: 'Saving on this phone…', saved: 'Saved on this phone',
     failed: 'Could not save on this phone. Keep the app open and retry.' }[save];
 
+  if (screen === 'setup') return <AppSetup initial={initials} back={() => setScreen('home')} save={async value => {
+    await saveVolunteerInitials(db, value);
+    setInitials(value);
+  }} />;
+  if (screen === 'details' && draft) return <Details details={draft.details ?? {}} section={detailSection}
+    setSection={setDetailSection} edit={editDetail} saveText={saveText} failed={save === 'failed'} busy={busy}
+    retry={() => current.current && void changeStep(current.current)}
+    resume={() => leaveDetails('visit')} pause={() => leaveDetails('home')} />;
   if (screen === 'google') return <GoogleSandbox back={() => setScreen('home')} />;
   if (screen === 'gps') return <GpsCheck back={() => setScreen('home')} />;
   if (screen === 'home' || !draft) return <Frame>
@@ -250,7 +373,9 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
     <Text style={s.body}>Station pack revision {pack.revision} · {station.accessMode} practice</Text>
     {saveText !== '' && <Text accessibilityLiveRegion="polite" style={save === 'failed' ? s.warning : s.status}>{saveText}</Text>}
     <Button title={draft ? (draft.complete ? 'View saved demo' : 'Resume demo') : 'Start demo visit'}
-      disabled={busy} action={() => draft ? setScreen('visit') : void changeStep(newDraft(), () => setScreen('visit'))} />
+      disabled={busy} action={() => draft ? setScreen('visit') : void changeStep(newDraft(initials), () => setScreen('details'))} />
+    {draft && <Button title="Open visit details" secondary action={() => setScreen('details')} disabled={busy} />}
+    <Button title="App setup" secondary action={() => setScreen('setup')} disabled={busy} />
     <Button title="Open device GPS check" secondary action={() => setScreen('gps')} disabled={busy} />
     {googleSandbox && <Button title="Test Google sandbox" secondary action={() => setScreen('google')} disabled={busy} />}
   </Frame>;
@@ -265,6 +390,7 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
     <Button title={draft.complete ? 'Back to test home' : 'Pause visit'} secondary disabled={busy}
       action={() => current.current && void changeStep(current.current, () => setScreen('home'))} />
     {save === 'failed' && <Button title="Retry local save" action={() => current.current && void changeStep(current.current)} disabled={busy} />}
+    <Button title="Open visit details" secondary action={() => setScreen('details')} disabled={busy} />
     {draft.complete ? <View style={s.card}>
       <Text accessibilityRole="header" style={s.lead}>Demo profile saved</Text>
       {DEPTHS.map((m, i) => <Text key={m} style={s.body}>{m} m: {draft.readings[i].temperature} °C · {draft.readings[i].oxygen} mg/L</Text>)}
@@ -305,7 +431,7 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
 
 function Bootstrap() {
   const [attempt, setAttempt] = useState(0);
-  const [data, setData] = useState<{ db: SQLiteDatabase; draft: Draft | null } | 'failed' | null>(null);
+  const [data, setData] = useState<{ db: SQLiteDatabase; draft: Draft | null; initials: string } | 'failed' | null>(null);
   useEffect(() => {
     let active = true;
     let db: SQLiteDatabase | undefined;
@@ -314,7 +440,8 @@ function Bootstrap() {
         db = await openDatabaseAsync('wlcf-m1-demo.db');
         await migrate(db);
         const draft = await loadDraft(db);
-        if (active) setData({ db, draft });
+        const initials = await loadVolunteerInitials(db);
+        if (active) setData({ db, draft, initials });
         else await db.closeAsync();
       } catch {
         if (db) await db.closeAsync().catch(() => {});
@@ -330,7 +457,7 @@ function Bootstrap() {
     <Button title="Retry opening" action={() => { setData(null); setAttempt(n => n + 1); }} />
   </Frame>;
   if (!data) return <Frame><ActivityIndicator color={TEAL} /><Text style={s.body}>Opening local storage…</Text></Frame>;
-  return <Demo db={data.db} initial={data.draft} />;
+  return <Demo db={data.db} initial={data.draft} initialInitials={data.initials} />;
 }
 
 export default function App() {
@@ -347,6 +474,8 @@ const s = StyleSheet.create({
   body: { fontSize: 18, lineHeight: 26, color: INK },
   label: { fontSize: 18, fontWeight: '700', color: INK },
   card: { backgroundColor: '#fff', borderRadius: 14, borderColor: '#afc3ca', borderWidth: 1, padding: 15, gap: 12 },
+  detailField: { gap: 7 },
+  choiceSelected: { borderWidth: 3 },
   input: { minHeight: 54, borderWidth: 2, borderColor: '#4c6f79', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 8, color: INK, fontSize: 22 },
   button: { minHeight: 52, backgroundColor: TEAL, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 },
   secondary: { backgroundColor: '#e5f1f1', borderColor: '#42747b', borderWidth: 1 },

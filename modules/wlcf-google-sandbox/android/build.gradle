@@ -3,6 +3,9 @@ plugins {
   id 'expo-module-gradle-plugin'
 }
 
+group = 'ca.whistlerlakes.wlcf'
+version = '1.0.0'
+
 android {
   namespace 'ca.whistlerlakes.wlcf.sandbox'
 }
