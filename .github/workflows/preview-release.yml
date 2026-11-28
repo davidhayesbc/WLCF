@@ -1,0 +1,130 @@
+name: Publish Android preview release
+
+on:
+  workflow_run:
+    workflows: [Android preview APK]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/preview-release.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: wlcf-preview-${{ github.event.workflow_run.id || '46171988945' }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN_ID: ${{ github.event.workflow_run.id || '46171988945' }}
+      # For first-time publication, reuse the exact APK testers already received.
+      BOOTSTRAP_SHA: 6e9121efaabef9b9b0ced54d0b7bdbbc8dc22164
+      BOOTSTRAP_ARTIFACT: '15274307034'
+      BOOTSTRAP_DIGEST: sha256:c11ddd278b86fb6eeca94ec4be534c3f6f4485a137c3cb5f1b0e92f2d77ef36f
+      BUILD_WORKFLOW_ID: '433926946'
+    steps:
+      - name: Publish verified ARM64 Android prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY"
+          run="$(gh api "$api/actions/runs/$SOURCE_RUN_ID")"
+          jq -e --arg workflow "$BUILD_WORKFLOW_ID" --arg repo "$GITHUB_REPOSITORY_ID" '
+            (.workflow_id | tostring) == $workflow and
+            (.repository.id | tostring) == $repo and
+            (.head_repository.id | tostring) == $repo and
+            .path == ".github/workflows/android-preview.yml" and
+            .head_branch == "main" and (.event == "push" or .event == "workflow_dispatch") and
+            .status == "completed" and .conclusion == "success"
+          ' <<<"$run" >/dev/null
+          sha="$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' <<<"$run")"
+          number="$(jq -er '.run_number | select(type == "number" and . > 0)' <<<"$run")"
+          tag="preview-m1-${number}-${sha:0:12}"
+          dir="$(mktemp -d)"
+          trap 'rm -rf -- "$dir"' EXIT
+          existing=false
+          if gh api "$api/releases/tags/$tag" > "$dir/release.json" 2> "$dir/lookup.err"; then
+            existing=true
+          elif ! grep -q 'HTTP 404' "$dir/lookup.err"; then
+            cat "$dir/lookup.err" >&2
+            exit 1
+          fi
+          # The initial artifact eventually expires. On a later bootstrap rerun, check
+          # the already-published release rather than trying to fetch an expired artifact.
+          if [[ "$existing" == true ]]; then
+            jq -e --arg sha "$sha" --arg tag "$tag" '
+              .tag_name == $tag and .target_commitish == $sha and .draft == false and .prerelease == true and
+              ([.assets[].name] | sort) == ["SHA256SUMS.txt","WLCF-Milestone-1.apk"]
+            ' "$dir/release.json" >/dev/null
+            ref="$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)"
+            [[ "$ref" == "$sha" ]]
+            page="$(jq -er .html_url "$dir/release.json")"
+            curl --fail --silent --show-error --location --retry 3 "$page" -o /dev/null
+            printf 'Existing public prerelease: %s\n' "$page" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          artifact="$(gh api "$api/actions/runs/$SOURCE_RUN_ID/artifacts?name=WLCF-Milestone-1-APK" |
+            jq -ce '[.artifacts[] | select(.name == "WLCF-Milestone-1-APK" and .expired == false)] |
+              select(length == 1) | .[0]')"
+          id="$(jq -er '.id | select(type == "number" and . > 0)' <<<"$artifact")"
+          digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$artifact")"
+          if [[ "$GITHUB_EVENT_NAME" != workflow_run || "$SOURCE_RUN_ID" == 46171988945 ]]; then
+            [[ "$sha" == "$BOOTSTRAP_SHA" && "$id" == "$BOOTSTRAP_ARTIFACT" && "$digest" == "$BOOTSTRAP_DIGEST" ]]
+          fi
+          gh api "$api/actions/artifacts/$id/zip" > "$dir/artifact.zip"
+          printf '%s  %s\n' "${digest#sha256:}" "$dir/artifact.zip" | sha256sum -c -
+          for file in WLCF-Milestone-1.apk build.txt SHA256SUMS signing.txt permissions.txt; do
+            unzip -p "$dir/artifact.zip" "$file" > "$dir/$file"
+            test -s "$dir/$file"
+          done
+          grep -Fx "Commit: $sha" "$dir/build.txt"
+          grep -Eq "^Run: $SOURCE_RUN_ID \\(attempt [0-9]+\\)$" "$dir/build.txt"
+          [[ "$(wc -l < "$dir/SHA256SUMS")" == 1 ]]
+          grep -Ex '[0-9a-f]{64}  WLCF-Milestone-1[.]apk' "$dir/SHA256SUMS"
+          mv "$dir/SHA256SUMS" "$dir/SHA256SUMS.txt"
+          (cd "$dir" && sha256sum -c SHA256SUMS.txt)
+          grep -Eq '^Signer #1 certificate SHA-256 digest: [0-9a-f]{64}$' "$dir/signing.txt"
+          grep -F 'android.permission.ACCESS_FINE_LOCATION' "$dir/permissions.txt"
+          grep -F 'android.permission.ACCESS_COARSE_LOCATION' "$dir/permissions.txt"
+          if grep -Eq 'ACCESS_BACKGROUND_LOCATION|FOREGROUND_SERVICE_LOCATION' "$dir/permissions.txt"; then
+            exit 1
+          fi
+
+          cat > "$dir/notes.md" <<NOTES
+          A standalone Android preview for the WLCF Milestone 1 phone test. Demo Lake is fictional; use made-up readings only. No accounts, real visit uploads or background location. Intended for ARM64 phones such as the Pixel 10 Pro.
+
+          **Install:** download \`WLCF-Milestone-1.apk\` under Assets. [Phone test checklist](https://github.com/$GITHUB_REPOSITORY/blob/main/design/milestone-1-test.md).
+
+          Built and verified by [Android preview APK run $SOURCE_RUN_ID](https://github.com/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID) from \`$sha\`.
+          NOTES
+          if grep -Fxq 'Signing: persistent preview key' "$dir/build.txt"; then
+            printf '\nSigned with the persistent WLCF preview key. In-place updates require a previous build signed with the same key.\n' >> "$dir/notes.md"
+          elif grep -Fxq 'Signing: one-off key; can install fresh, cannot update across runs' "$dir/build.txt"; then
+            printf '\nThis build uses a one-off signing key. Install it fresh. Other releases may require uninstalling this preview, which removes its local drafts.\n' >> "$dir/notes.md"
+          else
+            echo 'Unrecognized signing mode' >&2
+            exit 1
+          fi
+          page="$(gh release create "$tag" "$dir/WLCF-Milestone-1.apk" "$dir/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" --target "$sha" --prerelease --latest=false \
+            --title "WLCF Android preview · Milestone 1 · Build $number" --notes-file "$dir/notes.md")"
+          curl --fail --silent --show-error --location --retry 4 "$page" -o /dev/null
+          curl --fail --silent --show-error --location --retry 4 \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/WLCF-Milestone-1.apk" -o "$dir/public.apk"
+          cmp "$dir/WLCF-Milestone-1.apk" "$dir/public.apk"
+          printf 'Verified public prerelease: %s\n' "$page" >> "$GITHUB_STEP_SUMMARY"
