@@ -1,6 +1,6 @@
-# WLCF agent guidance: prototype UX
+# WLCF agent guidance
 
-Read [the prototype spec](README.md) and [the SVG walkthrough](design/field-ux.svg) before changing the UI. This file defines how the pilot should feel and behave on iPhone and Android. These are implementation and review criteria, not a claim that the app already exists.
+Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [SVG walkthrough](design/field-ux.svg). This repo is at the planning stage; acceptance criteria are not evidence of implementation.
 
 ## Design priorities, in order
 
@@ -43,7 +43,14 @@ Read [the prototype spec](README.md) and [the SVG walkthrough](design/field-ux.s
 
 ## What to build and verify first
 
-Start with the **depth-entry and resume loop** using synthetic data. Build station/map polish, sync and the review screen only once this loop works on both platforms. For UI changes, note what was verified on a real iPhone and Android phone and what was only checked in a simulator. Never mark the real-device checks complete based on screenshots alone.
+- Work on the current milestone only. Milestone 1 is a standalone **Expo/React Native + TypeScript** preview: Demo Lake Dock, a tiny SQLite draft and explicit foreground GPS actions. Stub GPS for reproducible cases and use an onshore diagnostic for real fixes. Never measure distance to the fixture's dummy pin with real GPS or save real coordinates in synthetic visits. No network, auth, real data, advanced mapping or workbook writes in the first build.
+- Keep platform-specific foreground permission, position and timeout behavior behind a location interface. Separate OS permission precision, fix age, reported horizontal accuracy and station offset. Keep unavailable values unknown; never silently substitute a cached fix. Offer cancel/retry or continue with a note; block neither capture nor pause. No background entitlements/services. Paper entry never requests GPS.
+- Hand off the exact installable preview build, commit, short phone script, expected outcomes and known gaps. Wait for Dave's Pixel 10 Pro verification before starting the next milestone; apply the iPhone gates in the plan. Record verification by build, phone/OS, scenario and outcome. Say **not tested** when needed; automated tests, screenshots, Expo Go and emulators do not satisfy the real-phone gate.
+- Keep production and tests separated by build/configuration, credentials, data and workbook, with no live fallback. Use only synthetic records in CI or screenshots. Do not add credentials, real coordinates or volunteer details to the public repo. Test a lost acknowledgement separately for both shared sync and sandbox Sheet delivery; verify that retries leave one logical visit.
+
+### Across-milestone field checks
+
+Use the following as cumulative criteria, not a requirement to implement later milestones early.
 
 - [ ] **Typical entry:** a first-time volunteer can identify the current depth and units, enter a ten-depth synthetic profile, correct an earlier value, and find the completed readings without help. Time active entry and record wrong-depth entries or backtracks; compare with paper. Count transcription separately. No missed or duplicated rows.
 - [ ] **Interruptions:** in airplane mode, record several depths plus an unfinished entry, background/force-close the app and reopen it. Verify the last saved numbers, unfinished input and resume position. Reconnect after queueing; a retry must leave one visit, not two.
