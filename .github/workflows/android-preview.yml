@@ -55,33 +55,22 @@ jobs:
           ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --stacktrace
       - name: Sign and verify Pixel preview
         env:
-          KEYSTORE_B64: ${{ secrets.WLCF_PREVIEW_KEYSTORE_B64 }}
-          STORE_PASSWORD: ${{ secrets.WLCF_PREVIEW_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.WLCF_PREVIEW_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.WLCF_PREVIEW_KEY_ALIAS }}
+          KEYSTORE_B64: ${{ secrets.WLCF_FIELD_APP_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.WLCF_FIELD_APP_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.WLCF_FIELD_APP_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.WLCF_FIELD_APP_KEY_ALIAS }}
         run: |
           set -euo pipefail
           umask 077
           mkdir -p dist
           key="$RUNNER_TEMP/wlcf-preview.p12"
           trap 'rm -f "$key"' EXIT
-          if [[ -n "$KEYSTORE_B64" ]]; then
-            : "${STORE_PASSWORD:?Missing preview store password}" "${KEY_PASSWORD:?Missing preview key password}" "${KEY_ALIAS:?Missing preview key alias}"
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
-            signing="persistent preview key"
-          else
-            if [[ -n "${STORE_PASSWORD}${KEY_PASSWORD}${KEY_ALIAS}" ]]; then
-              echo "Preview signing secrets are incomplete" >&2
-              exit 1
-            fi
-            export STORE_PASSWORD="$(openssl rand -hex 24)"
-            export KEY_PASSWORD="$STORE_PASSWORD"
-            export KEY_ALIAS="wlcf-one-off"
-            keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$key" \
-              -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD -alias "$KEY_ALIAS" \
-              -dname 'CN=WLCF one-off test' -keyalg RSA -keysize 2048 -validity 1000
-            signing="one-off key; can install fresh, cannot update across runs"
-          fi
+          : "${KEYSTORE_B64:?Missing WLCF_FIELD_APP_KEYSTORE_B64}"
+          : "${STORE_PASSWORD:?Missing WLCF_FIELD_APP_STORE_PASSWORD}"
+          : "${KEY_PASSWORD:?Missing WLCF_FIELD_APP_KEY_PASSWORD}"
+          : "${KEY_ALIAS:?Missing WLCF_FIELD_APP_KEY_ALIAS}"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
+          signing="persistent preview key"
           tools="$ANDROID_HOME/build-tools/37.0.0"
           input="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
