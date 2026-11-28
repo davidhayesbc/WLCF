@@ -110,7 +110,7 @@ jobs:
           fi
 
           cat > "$dir/notes.md" <<NOTES
-          A standalone Android preview for the WLCF Milestone 1 phone test. Demo Lake is fictional; use made-up readings only. No accounts, real visit uploads or background location. Intended for ARM64 phones such as the Pixel 10 Pro.
+          A standalone Android preview for the WLCF Milestone 1 phone test. Demo Lake is fictional; use made-up readings only. Offline capture needs no account. No real visit uploads or background location. Intended for ARM64 phones such as the Pixel 10 Pro.
 
           **Install:** download \`WLCF-Milestone-1.apk\` under Assets. [Phone test checklist](https://github.com/$GITHUB_REPOSITORY/blob/main/design/milestone-1-test.md).
 

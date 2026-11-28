@@ -1,6 +1,6 @@
 # WLCF agent guidance
 
-Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [SVG walkthrough](design/field-ux.svg). Only Milestone 1 preview source is implemented; real-phone verification is pending. Acceptance criteria are not evidence of verification.
+Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [SVG walkthrough](design/field-ux.svg). Milestone 1 and the optional Google identity preview are in scope; real-phone verification is tracked separately. Acceptance criteria are not evidence of verification.
 
 ## Design priorities, in order
 
@@ -43,7 +43,8 @@ Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone
 
 ## What to build and verify first
 
-- Work on the current milestone only. Milestone 1 is a standalone **Expo/React Native + TypeScript** preview: Demo Lake Dock, a tiny SQLite draft and explicit foreground GPS actions. Stub GPS for reproducible cases and use an onshore diagnostic for real fixes. Never measure distance to the fixture's dummy pin with real GPS or save real coordinates in synthetic visits. No network, auth, real data, advanced mapping or workbook writes in the first build.
+- Work on the current checkpoint only. The [optional Google identity preview](design/google-sign-in-preview.md) must not gate Demo Lake or imply membership. Do not add sync, Drive scopes, invitation bypasses or server roles in this checkpoint.
+- For the original offline/GPS checkpoint: Milestone 1 is a standalone **Expo/React Native + TypeScript** preview: Demo Lake Dock, a tiny SQLite draft and explicit foreground GPS actions. Stub GPS for reproducible cases and use an onshore diagnostic for real fixes. Never measure distance to the fixture's dummy pin with real GPS or save real coordinates in synthetic visits. No network, auth, real data, advanced mapping or workbook writes in the first build.
 - Keep platform-specific foreground permission, position and timeout behavior behind a location interface. Separate OS permission precision, fix age, reported horizontal accuracy and station offset. Keep unavailable values unknown; never silently substitute a cached fix. Offer cancel/retry or continue with a note; block neither capture nor pause. No background entitlements/services. Paper entry never requests GPS.
 - Hand off the exact installable preview build, commit, short phone script, expected outcomes and known gaps. Wait for Dave's Pixel 10 Pro verification before starting the next milestone; apply the iPhone gates in the plan. Record verification by build, phone/OS, scenario and outcome. Say **not tested** when needed; automated tests, screenshots, Expo Go and emulators do not satisfy the real-phone gate.
 - Keep production and tests separated by build/configuration, credentials, data and workbook, with no live fallback. Use only synthetic records in CI or screenshots. Do not add credentials, real coordinates or volunteer details to the public repo. Test a lost acknowledgement separately for both shared sync and sandbox Sheet delivery; verify that retries leave one logical visit.
