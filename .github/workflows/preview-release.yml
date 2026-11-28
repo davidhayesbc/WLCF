@@ -102,7 +102,7 @@ jobs:
           grep -Fx 'Verified using v3 scheme (APK Signature Scheme v3): true' "$dir/signing.txt"
           cert="$(sed -nE 's/^(Signer #1|V3[.]0 Signer:) certificate SHA-256 digest: ([0-9a-f]{64})$/\2/p' "$dir/signing.txt")"
           [[ "$cert" =~ ^[0-9a-f]{64}$ ]]
-          grep -Fx 'package: ca.whistlerlakes.wlcf.fieldtest' "$dir/permissions.txt"
+          grep -Fx 'package: ca.whistlerlakes.wlcf.fieldapp' "$dir/permissions.txt"
           grep -F 'android.permission.ACCESS_FINE_LOCATION' "$dir/permissions.txt"
           grep -F 'android.permission.ACCESS_COARSE_LOCATION' "$dir/permissions.txt"
           if grep -Eq 'ACCESS_BACKGROUND_LOCATION|FOREGROUND_SERVICE_LOCATION' "$dir/permissions.txt"; then
