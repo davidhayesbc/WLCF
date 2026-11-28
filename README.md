@@ -48,6 +48,8 @@ Pilot checks: open the Lost dock instructions with no internet or basemap, and r
 
 No app account or server is required for capture. Connecting the Google Sheets provider requires the user’s explicit file authorization and existing edit access. The app does not infer membership or reviewer authority from a Google email or a pack. The identity-only draft is not sufficient to authorize Sheets writes. An organization pack can supply a name, logo, in-app icon and accent; see the [draft contract](design/organization-packs.md).
 
+For the planned Sheets pilot, see [Create the Google Cloud project](design/google-cloud-project-setup.md). No Cloud setup is needed to try the offline preview.
+
 ## Offline entry from paper
 
 - **Enter from paper** is a separate entry point on Visits. It uses preloaded station cards and the same local save, resume, repeat, partial, export and review flow as field capture. It does not request GPS or require network access.
