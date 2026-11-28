@@ -1,4 +1,4 @@
-# WLCS · Whistler Lakes field-app prototype
+# WLCF · Whistler Lakes field-app prototype
 
 **Status:** Proposed, 2026-11-28. This document specifies the pilot, not a production deployment.
 
