@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "packId": "wlcf-sandbox-demo",
+  "revision": 1,
+  "environment": "test",
+  "synthetic": true,
+  "publishedAt": "2026-11-28T00:00:00Z",
+  "stations": [
+    {
+      "id": "TEST-DEMO-LAKE-DOCK",
+      "name": "TEST — Demo Lake Dock",
+      "lake": "Demo Lake (fictional)",
+      "revision": 1,
+      "effectiveDate": "2026-01-01",
+      "timeZone": "America/Vancouver",
+      "accessMode": "dock",
+      "siteInstructions": "Simulation only. Do not travel to this pin. Rehearse on shore with test readings.",
+      "pin": {
+        "latitude": 0,
+        "longitude": 0,
+        "source": "synthetic",
+        "use": "simulator-only"
+      },
+      "buoyStatus": "not-applicable",
+      "protocol": {
+        "id": "TEST-DEMO-PROFILE",
+        "revision": 1,
+        "suggestedDepthsM": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "parameters": [
+          {
+            "id": "temperature",
+            "unit": "°C"
+          },
+          {
+            "id": "dissolvedOxygen",
+            "unit": "mg/L"
+          }
+        ]
+      }
+    }
+  ]
+}
