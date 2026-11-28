@@ -78,9 +78,15 @@ jobs:
             --out dist/WLCF-Milestone-1.apk "$input"
           rm -f dist/*.idsig
           "$tools/apksigner" verify --verbose --print-certs dist/WLCF-Milestone-1.apk > dist/signing.txt
+          cert="$(sed -nE 's/^(Signer #1|V3[.]0 Signer:) certificate SHA-256 digest: ([0-9a-f]{64})$/\2/p' dist/signing.txt)"
+          if [[ "$cert" != c6adc9ea21a1f549e679649f84386fbbd4c2a7b71d0a1dfeca57de04c69ad4eb ]]; then
+            echo 'The APK signer does not match the registered WLCF Field App certificate.' >&2
+            exit 1
+          fi
           unzip -Z1 dist/WLCF-Milestone-1.apk | grep -Fx 'assets/index.android.bundle'
           unzip -Z1 dist/WLCF-Milestone-1.apk | grep -E '^lib/arm64-v8a/[^/]+[.]so$'
           "$tools/aapt2" dump permissions dist/WLCF-Milestone-1.apk > dist/permissions.txt
+          grep -Fx 'package: ca.whistlerlakes.wlcf.fieldapp' dist/permissions.txt
           grep -F android.permission.ACCESS_FINE_LOCATION dist/permissions.txt
           grep -F android.permission.ACCESS_COARSE_LOCATION dist/permissions.txt
           if grep -Eq 'ACCESS_BACKGROUND_LOCATION|FOREGROUND_SERVICE_LOCATION' dist/permissions.txt; then
