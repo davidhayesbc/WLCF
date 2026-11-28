@@ -13,7 +13,7 @@ import { deviceLocation, type DeviceResult } from './src/device-location';
 import { distanceMetres, fixQuality, simulateFix } from './src/location-model';
 import pack from './fixtures/test-station-pack.json';
 import organizationExample from './design/fixtures/test-wlcf-organization-pack.json';
-import { detailGroups, detailWarning, optionsFor, secchiAverage, type DetailField, type DetailKey, type VisitDetails } from './src/visit-details';
+import { detailGroups, detailWarning, optionsFor, samplingDefaults, secchiAverage, type DetailField, type DetailKey, type VisitDetails } from './src/visit-details';
 
 const station = pack.stations[0];
 const INK = '#102b38';
@@ -230,6 +230,7 @@ function Details({ details, section, setSection, edit, saveText, failed, retry, 
   return <Frame key={section}>
     <Text accessibilityRole="header" style={s.title}>Visit details</Text>
     <Text style={s.body}>Use made-up data. Leave unknown fields blank; none of these fields block saving.</Text>
+    {section === 0 && <Text style={s.body}>Sampling time is local to the station ({station.timeZone}). Date and time are editable.</Text>}
     <Text accessibilityLiveRegion="polite" style={failed ? s.warning : s.status}>{saveText}</Text>
     <Button title="Pause visit" action={pause} secondary disabled={busy} />
     {failed && <Button title="Retry local save" action={retry} secondary disabled={busy} />}
@@ -373,7 +374,7 @@ function Demo({ db, initial, initialInitials }: { db: SQLiteDatabase; initial: D
     <Text style={s.body}>Station pack revision {pack.revision} · {station.accessMode} practice</Text>
     {saveText !== '' && <Text accessibilityLiveRegion="polite" style={save === 'failed' ? s.warning : s.status}>{saveText}</Text>}
     <Button title={draft ? (draft.complete ? 'View saved demo' : 'Resume demo') : 'Start demo visit'}
-      disabled={busy} action={() => draft ? setScreen('visit') : void changeStep(newDraft(initials), () => setScreen('details'))} />
+      disabled={busy} action={() => draft ? setScreen('visit') : void changeStep(newDraft(initials, samplingDefaults(new Date(), station.timeZone)), () => setScreen('details'))} />
     {draft && <Button title="Open visit details" secondary action={() => setScreen('details')} disabled={busy} />}
     <Button title="App setup" secondary action={() => setScreen('setup')} disabled={busy} />
     <Button title="Open device GPS check" secondary action={() => setScreen('gps')} disabled={busy} />

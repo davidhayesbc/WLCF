@@ -14,11 +14,11 @@ export type Draft = {
   simulation: 'none' | 'good' | 'weak' | 'unavailable';
 };
 
-export function newDraft(initials = ''): Draft {
+export function newDraft(initials = '', sampling: Pick<VisitDetails, 'date' | 'time'> = {}): Draft {
   return {
     version: 1, stationId: 'TEST-DEMO-LAKE-DOCK', stationRevision: 1, step: 0,
     readings: [{ temperature: '', oxygen: '' }, { temperature: '', oxygen: '' }],
-    details: initials ? { initials } : {}, complete: false, simulation: 'none',
+    details: { ...sampling, ...(initials ? { initials } : {}) }, complete: false, simulation: 'none',
   };
 }
 

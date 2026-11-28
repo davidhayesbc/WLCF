@@ -35,7 +35,7 @@ test('migrate, write drafts transactionally, reopen and retain step and unfinish
     const step1 = advance(editReading(editReading(newDraft(), 'temperature', '10.4'), 'oxygen', '8.1'))!;
     await saveDraft(active.adapter, step1);
     const newer = { ...editReading(step1, 'temperature', '-'), simulation: 'weak' as const,
-      details: { cloud: '0', surface: 'Ripple/light chop', secchiDown: '7.20', secchiUp: '-', ysiPostCal: '93.00' } };
+      details: { date: '2026-07-20', time: '10:40:00', cloud: '0', surface: 'Ripple/light chop', secchiDown: '7.20', secchiUp: '-', ysiPostCal: '93.00' } };
     await saveDraft(active.adapter, newer);
     assert.deepEqual(await loadDraft(active.adapter), newer);
     active.db.close();

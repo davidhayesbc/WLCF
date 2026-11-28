@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isDraft, newDraft } from '../src/model.ts';
-import { detailGroups, detailWarning, optionsFor, secchiAverage, validVisitDetails } from '../src/visit-details.ts';
+import { detailGroups, detailWarning, optionsFor, samplingDefaults, secchiAverage, validVisitDetails } from '../src/visit-details.ts';
 
 test('older drafts still load and raw observations keep zero, notes and mixed surface', () => {
   const { details: _details, ...old } = newDraft();
@@ -37,4 +37,14 @@ test('organization options override defaults but missing or bad config falls bac
     { surface: ['Too long'.repeat(10)] }, { surface: ['Ripple', 1] }]) {
     assert.deepEqual(optionsFor('surface', config), ['Flat', 'Ripple', 'Chop', 'Rough']);
   }
+});
+
+test('sampling defaults follow station-local midnight and daylight saving', () => {
+  assert.deepEqual(samplingDefaults(new Date('2025-01-29T01:40:00Z'), 'America/Vancouver'),
+    { date: '2025-01-28', time: '17:40' });
+  assert.deepEqual(samplingDefaults(new Date('2026-07-20T07:00:00Z'), 'America/Vancouver'),
+    { date: '2026-07-20', time: '00:00' });
+  assert.deepEqual(samplingDefaults(new Date('invalid'), 'America/Vancouver'), {});
+  assert.deepEqual(samplingDefaults(new Date(0), 'not/a/zone'), {});
+  assert.equal(newDraft('AB', { date: '2026-07-20', time: '10:40' }).details?.initials, 'AB');
 });

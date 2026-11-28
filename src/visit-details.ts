@@ -85,3 +85,21 @@ export function detailWarning(field: DetailField, raw: string): string | null {
   }
   return null;
 }
+
+/** Local station clock at visit creation; no network and no UTC/device-zone substitution. */
+export function samplingDefaults(now: Date, timeZone: string): Pick<VisitDetails, 'date' | 'time'> {
+  try {
+    if (!timeZone || !Number.isFinite(now.getTime())) return {};
+    const format = new Intl.DateTimeFormat('en-CA', {
+      timeZone, calendar: 'gregory', numberingSystem: 'latn', year: 'numeric',
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    const parts = Object.fromEntries(format.formatToParts(now).map(({ type, value }) => [type, value]));
+    const { year, month, day, hour, minute } = parts;
+    if (!year || !month || !day || !hour || !minute) return {};
+    return { date: `${year.padStart(4, '0')}-${month}-${day}`, time: `${hour}:${minute}` };
+  } catch {
+    // Leave the fields blank and editable if the device cannot format the station zone.
+    return {};
+  }
+}
