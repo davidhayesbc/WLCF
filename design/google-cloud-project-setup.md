@@ -29,11 +29,11 @@ Use the existing permanent PKCS#12 key. In [WLCF Actions secrets](https://github
 | Secret | Value |
 | --- | --- |
 | `WLCF_FIELD_APP_KEYSTORE_B64` | Base64 encoding of the existing `.p12` file. Base64 is not encryption. |
-| `WLCF_FIELD_APP_KEY_ALIAS` | The alias in that keystore (for example, `wlcf-preview` if already created with that alias). |
+| `WLCF_FIELD_APP_KEY_ALIAS` | Optional if the key uses `wlcf-preview`; set this to the actual alias if you chose a custom one. |
 | `WLCF_FIELD_APP_STORE_PASSWORD` | The keystore password. |
 | `WLCF_FIELD_APP_KEY_PASSWORD` | The key password (same as the store password for the recommended PKCS#12 setup). |
 
-Only the secret names change. Do not regenerate the signing key or change its alias just to match the names. The build fails if any of the four Field App secrets are missing; it does not generate a replacement key. Verify the signed APK's certificate against the OAuth registration before testing sign-in.
+Only the secret names change. Do not regenerate the signing key or change its alias just to match the names. The build requires the keystore and both passwords. It defaults to the documented alias and does not generate a replacement key. Verify the signed APK's certificate against the OAuth registration before testing sign-in.
 
 ## Register OAuth clients for the actual test builds
 

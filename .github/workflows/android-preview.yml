@@ -68,7 +68,7 @@ jobs:
           : "${KEYSTORE_B64:?Missing WLCF_FIELD_APP_KEYSTORE_B64}"
           : "${STORE_PASSWORD:?Missing WLCF_FIELD_APP_STORE_PASSWORD}"
           : "${KEY_PASSWORD:?Missing WLCF_FIELD_APP_KEY_PASSWORD}"
-          : "${KEY_ALIAS:?Missing WLCF_FIELD_APP_KEY_ALIAS}"
+          KEY_ALIAS="${KEY_ALIAS:-wlcf-preview}"
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
           signing="persistent preview key"
           tools="$ANDROID_HOME/build-tools/37.0.0"
