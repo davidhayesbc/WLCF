@@ -22,8 +22,21 @@ This is a one-time setup for the person administering the app, not for each volu
 2. Give the exact test Google account **Editor** access if it does not already own the Sheet. Being an OAuth test user does not grant workbook access, and being a workbook editor does not authorize the app. When supported by a test build, the user must still select and authorize that specific file.
 3. Keep the workbook link private. Do not touch live monitoring workbooks, the public temperature feed or the BCLSS submission path. See the [storage provider contract](storage-providers.md) for routing and delivery checks.
 
-## Stop before creating OAuth clients
+## Configure Android Field App signing in GitHub
 
-Share the **Project ID** and whether the permanent Android preview signing key is set up with the person building the integration. Do not send the key, passwords, OAuth secrets or tokens. The Android client must match the **package name and signing certificate SHA-1 of the APK actually being tested**. Register clients for the actual Android and iOS builds, not the older identity-only draft. Drive and Picker API setup, if needed, belongs with that integration. The Milestone 1 APK does not write to Sheets.
+Use the existing permanent PKCS#12 key. In [WLCF Actions secrets](https://github.com/davidhayesbc/WLCF/settings/secrets/actions), add these repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `WLCF_FIELD_APP_KEYSTORE_B64` | Base64 encoding of the existing `.p12` file. Base64 is not encryption. |
+| `WLCF_FIELD_APP_KEY_ALIAS` | The alias in that keystore (for example, `wlcf-preview` if already created with that alias). |
+| `WLCF_FIELD_APP_STORE_PASSWORD` | The keystore password. |
+| `WLCF_FIELD_APP_KEY_PASSWORD` | The key password (same as the store password for the recommended PKCS#12 setup). |
+
+Only the secret names change. Do not regenerate the signing key or change its alias just to match the names. The build fails if any of the four Field App secrets are missing; it does not generate a replacement key. Verify the signed APK's certificate against the OAuth registration before testing sign-in.
+
+## Register OAuth clients for the actual test builds
+
+Share the **Project ID** and whether the permanent Android preview signing key is set up with the person building the integration. Do not send the key, passwords, OAuth secrets or tokens. The Android client must match the **package name and signing certificate SHA-1 of the APK actually being tested**. The Android application ID is `ca.whistlerlakes.wlcf.fieldapp`; this is the intended production ID even during sandbox testing. The old `ca.whistlerlakes.wlcf.fieldtest` APK installs separately and its local drafts do not transfer. The package ID does not change OAuth Testing status or authorize a production workbook. Register clients for the actual Android and iOS builds, not the older identity-only draft. Drive and Picker API setup, if needed, belongs with that integration. The Milestone 1 APK does not write to Sheets.
 
 Google reference: [Create and manage projects](https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects).
