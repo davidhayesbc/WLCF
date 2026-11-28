@@ -15,3 +15,5 @@ See the [fictional Alpine Lakes Network pack](fixtures/test-branded-organization
 ## Storage stays separate
 
 The [storage-provider contract](storage-providers.md) describes direct Google Sheets delivery, the offline file fallback, and reviewer approval without a custom server. Brand and station packs remain unchanged when a group switches storage provider. Packs cannot nominate a workbook, grant access, change a queue route or trigger a transfer.
+
+The [WLCF-branded test pack](fixtures/test-wlcf-organization-pack.json) embeds a resized PNG of the [Foundation logo](https://whistlerlakes.ca/wp-content/uploads/2024/07/screen-shot-2024-09-02-at-11.02.36-am.png?w=1018). The logo is real; all station data in this fixture is fictional. Keep the separate [fictional Alpine fixture](fixtures/test-branded-organization-pack.json) for testing alternative branding. These are schema fixtures; the current phone build does not import or render version 2 packs yet.

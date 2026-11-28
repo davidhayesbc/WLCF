@@ -4,6 +4,8 @@ import {
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { requireOptionalNativeModule } from 'expo';
+import { sandboxFileId } from './src/google-sandbox-input';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { advance, DEPTHS, editReading, newDraft, type DepthIndex, type Draft, type Reading } from './src/model';
 import { loadDraft, migrate, saveDraft } from './src/storage';
@@ -112,6 +114,69 @@ function GpsCheck({ back }: { back: () => void }) {
   </Frame>;
 }
 
+const googleSandbox = Platform.OS === 'android'
+  ? requireOptionalNativeModule<{ check(id: string): Promise<string> }>('WlcfGoogleSandbox')
+  : null;
+
+const googleResults: Record<string, string> = {
+  confirmed: 'Google authorized this Sheet, and the selected account can edit it. No data was written.',
+  cancelled: 'Google authorization was cancelled. No data was written.',
+  no_selection: 'No file was selected. Open Google again and choose the sandbox Sheet.',
+  wrong_file: 'Google returned a different file. Choose the exact sandbox Sheet.',
+  invalid: 'Enter a Google Sheets link or file ID.',
+  not_native: 'This is not a native Google Sheet. Use a converted or blank sandbox Sheet.',
+  not_editor: 'This Google account cannot edit the sandbox. Use an account with Editor access.',
+  not_found: 'The Sheet was not visible to this account. Check its link and sharing.',
+  authorization: 'Google did not grant file access. Check the Google test account and try again.',
+  access: 'Google refused the access check. Verify test-user access and that the Drive API is enabled.',
+  metadata: 'Could not check the Sheet. Check your connection and try again.',
+  unavailable: 'Google authorization is not available on this device.',
+  busy: 'A Google check is already running.',
+};
+
+function GoogleSandbox({ back }: { back: () => void }) {
+  const [link, setLink] = useState('');
+  const [result, setResult] = useState('');
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const module = googleSandbox;
+
+  async function connect() {
+    if (inFlight.current || !module) return;
+    const id = sandboxFileId(link);
+    if (!id) {
+      setResult('invalid');
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    setResult('');
+    try {
+      setResult(await module.check(id));
+    } catch {
+      setResult('unavailable');
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  return <Frame>
+    <Text accessibilityRole="header" style={s.title}>Google sandbox</Text>
+    <Text style={s.body}>Optional Android check. Use a separate test Sheet, not a live workbook. Google opens to let you choose your test account and confirm the exact Sheet. The app checks access without reading any cells or writing data.</Text>
+    <Text style={s.label}>Sandbox Sheet link or ID</Text>
+    <TextInput accessibilityLabel="Sandbox Sheet link or ID" value={link} maxLength={2048}
+      autoCapitalize="none" autoCorrect={false} editable={!busy} style={s.input}
+      onChangeText={text => { setLink(text); setResult(''); }} />
+    <Button title={busy ? 'Waiting for Google…' : 'Connect Google and check Sheet'}
+      action={() => void connect()} disabled={busy || !module} />
+    {result !== '' && <Text accessibilityLiveRegion="polite" style={result === 'confirmed' ? s.status : s.warning}>
+      {googleResults[result] ?? googleResults.unavailable}
+    </Text>}
+    <Button title="Back to test home" action={back} secondary disabled={busy} />
+  </Frame>;
+}
+
 function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
   const [draft, setDraft] = useState<Draft | null>(initial);
   const current = useRef(draft);
@@ -119,7 +184,7 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
   const writes = useRef(0);
   const transition = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [screen, setScreen] = useState<'home' | 'visit' | 'gps'>('home');
+  const [screen, setScreen] = useState<'home' | 'visit' | 'gps' | 'google'>('home');
   const [save, setSave] = useState<'idle' | 'saving' | 'saved' | 'failed'>(initial ? 'saved' : 'idle');
   const [validation, setValidation] = useState(false);
   const focus = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -176,6 +241,7 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
   const saveText = { idle: '', saving: 'Saving on this phone…', saved: 'Saved on this phone',
     failed: 'Could not save on this phone. Keep the app open and retry.' }[save];
 
+  if (screen === 'google') return <GoogleSandbox back={() => setScreen('home')} />;
   if (screen === 'gps') return <GpsCheck back={() => setScreen('home')} />;
   if (screen === 'home' || !draft) return <Frame>
     <Text accessibilityRole="header" style={s.title}>Whistler Lakes</Text>
@@ -186,6 +252,7 @@ function Demo({ db, initial }: { db: SQLiteDatabase; initial: Draft | null }) {
     <Button title={draft ? (draft.complete ? 'View saved demo' : 'Resume demo') : 'Start demo visit'}
       disabled={busy} action={() => draft ? setScreen('visit') : void changeStep(newDraft(), () => setScreen('visit'))} />
     <Button title="Open device GPS check" secondary action={() => setScreen('gps')} disabled={busy} />
+    {googleSandbox && <Button title="Test Google sandbox" secondary action={() => setScreen('google')} disabled={busy} />}
   </Frame>;
 
   const depth = DEPTHS[draft.step];

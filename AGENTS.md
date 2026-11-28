@@ -1,6 +1,6 @@
 # WLCF agent guidance
 
-Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [SVG walkthrough](design/field-ux.svg). Only Milestone 1 preview source is implemented; real-phone verification is pending. Acceptance criteria are not evidence of verification.
+Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [SVG walkthrough](design/field-ux.svg). Milestone 1 offline preview and the optional Android [Google sandbox access check](design/google-sandbox-test.md) are implemented; real-phone verification is pending. Keep the auth checkpoint separate from visit delivery. Acceptance criteria are not evidence of verification.
 
 **No custom backend server or login gate for capture.** Follow the [provider contract](design/storage-providers.md) and [organization-pack contract](design/organization-packs.md). Google Sheets is the first transport; drafts stay local and only explicit submissions enter the durable queue. The older SVG handoff and sign-in lanes are historical.
 

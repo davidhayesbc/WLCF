@@ -102,8 +102,12 @@ jobs:
             exit 1
           fi
 
+          auth_note='This preview has no Google account connection.'
+          if grep -Fxq 'Google sandbox: read-only access check' "$dir/build.txt"; then
+            auth_note='An optional Android Google sandbox check reads selected-file metadata; it does not read cells or write data.'
+          fi
           cat > "$dir/notes.md" <<NOTES
-          A standalone Android preview for the WLCF Milestone 1 phone test. Demo Lake is fictional; use made-up readings only. No accounts, real visit uploads or background location. Intended for ARM64 phones such as the Pixel 10 Pro.
+          Android preview for the WLCF phone test. Demo Lake is fictional; use made-up readings only. Capture works offline. No visit uploads or background location. $auth_note Intended for ARM64 phones such as the Pixel 10 Pro.
 
           **Install:** download \`WLCF-Milestone-1.apk\` under Assets. [Phone test checklist](https://github.com/$GITHUB_REPOSITORY/blob/main/design/milestone-1-test.md).
 
@@ -115,7 +119,7 @@ jobs:
           printf '\nSigned with the persistent WLCF key. In-place updates require the same package and signing key.\n' >> "$dir/notes.md"
           page="$(gh release create "$tag" "$dir/WLCF-Milestone-1.apk" "$dir/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --target "$sha" --prerelease --latest=false \
-            --title "WLCF Android $tag · Milestone 1" --notes-file "$dir/notes.md")"
+            --title "WLCF Android $tag" --notes-file "$dir/notes.md")"
           curl --fail --silent --show-error --location --retry 4 "$page" -o /dev/null
           curl --fail --silent --show-error --location --retry 4 \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/WLCF-Milestone-1.apk" -o "$dir/public.apk"

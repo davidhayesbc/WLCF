@@ -1,0 +1,12 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+android {
+  namespace 'ca.whistlerlakes.wlcf.sandbox'
+}
+
+dependencies {
+  implementation 'com.google.android.gms:play-services-auth:22.0.0'
+}

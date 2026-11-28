@@ -2,7 +2,7 @@
   "expo": {
     "name": "WLCF Field Test",
     "slug": "wlcf-field-test",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "platforms": [
       "android",
       "ios"
@@ -20,6 +20,7 @@
       "allowBackup": false
     },
     "ios": {
+      "version": "0.1.0",
       "bundleIdentifier": "ca.whistlerlakes.wlcf.fieldtest",
       "supportsTablet": false
     },
