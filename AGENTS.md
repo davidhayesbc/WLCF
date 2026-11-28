@@ -1,4 +1,4 @@
-# WLCS agent guidance: prototype UX
+# WLCF agent guidance: prototype UX
 
 Read [the prototype spec](README.md) and [the SVG walkthrough](design/field-ux.svg) before changing the UI. This file defines how the pilot should feel and behave on iPhone and Android. These are implementation and review criteria, not a claim that the app already exists.
 
