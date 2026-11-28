@@ -2,12 +2,14 @@
 
 **Status:** Proposed, 2026-11-28. This document specifies the pilot, not a production deployment.
 
+[View the field and paper-entry UX walkthrough](design/field-ux.svg) · [Agent UX guide](AGENTS.md)
+
 ## Problem and goals
 
 Volunteers monitor Alpha, Alta, Green, Lost and Nita lakes. The routine target is roughly one visit every two weeks during the monitoring season, with cadence and site-specific procedures set by the program. Today, readings are recorded in workbooks with one tab per visit. The prototype should let a volunteer capture a visit once on iOS or Android, then let a reviewer use the same record for the current website temperature feed and the season-end workbook.
 
 1. **Find the intended station.** Give crews a usable station reference without relying on a buoy or live internet. Record the actual location when available and support a safe abort or defer.
-2. **Make field entry at least as usable as the current workflow.** Save complete or partial visits offline, preserve original measurements, and eliminate retyping for reviewers.
+2. **Make field entry at least as usable as the current workflow.** Save complete or partial visits offline, preserve original measurements, and eliminate retyping for reviewers. Keep an offline transcription path for visits recorded on paper.
 3. **Preserve continuity with existing reporting.** Produce a reviewer-approved 1 m temperature feed and a site-season Excel workbook in the current Level 1 + Lake Profiles layout.
 4. **Prove it with two different settings.** Pilot Lost Lake's routine dock workflow and Nita Lake's boat workflow first. Keep other lakes configurable but out of the first field trial.
 
@@ -24,6 +26,13 @@ Volunteers monitor Alpha, Alta, Green, Lost and Nita lakes. The routine target i
 | End visit | Save a complete or partial visit with a reason (e.g. access, weather, instrument). Show locally saved, queued, synced, or retry needed. Never show “synced” without server acknowledgement. A deferred visit must not produce a water-quality record. |
 | Review | Review flags, location deviation, completeness and provenance; correct by recording the new value and reason without overwriting the original. Approve or return to recorder. A correction after approval requires renewed approval for affected exports. |
 | Export | Generate proposed website and workbook outputs from an approved revision. In the pilot, generate previews/files only; the Foundation controls any real publication or submission. |
+
+## Offline entry from paper
+
+- **Enter from paper** is a separate entry point on Visits. It uses preloaded station cards and the same local save, resume, repeat, partial, sync and review flow as field capture. It does not request GPS or require network access.
+- Record the original sampling date, local time if known, lake/site, and original observer details when available. Keep transcription time and recorder separate. Use only location and accuracy documented on the original form; mark them as transcribed and never use the phone's current location or the planned pin as the actual sample location. Missing or uncertain data is flagged, not invented.
+- Copy actual depths, readings and notes as recorded. Don't replace blanks with zeros or silently reinterpret illegible values. Label the visit **Entered from paper** for the reviewer and allow an internal original-sheet reference. A photo is not required in the pilot.
+- The reviewer checks for an existing digital visit for that site and sampling time before approval, compares against the original sheet when needed, and resolves any match without silently merging. Approved records use the same export rules, keyed to the original sampling date.
 
 ## Visit metadata
 
@@ -63,7 +72,8 @@ Volunteers monitor Alpha, Alta, Green, Lost and Nita lakes. The routine target i
 2. **Location and partials:** complete a dock visit without GPS and verify that the coordinates and accuracy remain blank; capture a GPS fix with a reported accuracy on another visit and verify the full coordinate precision, timestamp, reported accuracy and station revision survive offline sync. Simulate moving mid-profile and verify the second fix does not overwrite the first; confirm an approximate or stale fix is flagged for review without discarding measurements. Save crew-observed weather offline and confirm it appears in the workbook, not the chart feed. On the boat, record that the buoy is unavailable and save only the readings taken. A separate unsafe/deferred scenario creates no public value and no fabricated sample.
 3. **Depth and flags:** use synthetic 0, 0.5 and 1 m readings, a non-standard terminal depth, a repeated reading, a blank, and a below-zero oxygen instrument value. Verify that the reviewer can distinguish them. A partial visit with no reviewed 1 m reading produces no website point.
 4. **Review and exports:** correct a reading with a reason, then approve. The original and correction remain visible; output reflects only the approved revision. Open the workbook in Excel and Sheets, verify tab count, units, data types, notes and values against the reviewed record, and make sure the website preview contains no private fields.
-5. **Usability:** record in bright conditions with the crew's normal equipment, without operating the phone while handling the boat or probe. No missed, lost or duplicated data; no second transcription. Compare active entry and review time with the paper-plus-existing-workbook baseline, and fix any step the trial crew finds slower or harder before expansion.
+5. **Paper transcription:** in airplane mode, transcribe a synthetic prior visit with a blank and an unclear value; close and resume. Confirm no GPS prompt, distinct sampling/transcription timestamps, retained raw data, visible paper provenance, and duplicate review when a digital record already exists. An approved numeric 1 m reading uses the original sampling date in the chart preview.
+6. **Usability:** record in bright conditions with the crew's normal equipment, without operating the phone while handling the boat or probe. No missed, lost or duplicated data; no second transcription. Compare active entry and review time with the paper-plus-existing-workbook baseline, and fix any step the trial crew finds slower or harder before expansion.
 
 ## References
 
