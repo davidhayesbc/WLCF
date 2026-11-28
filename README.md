@@ -25,6 +25,12 @@ Volunteers monitor Alpha, Alta, Green, Lost and Nita lakes. The routine target i
 | Review | Review flags, location deviation, completeness and provenance; correct by recording the new value and reason without overwriting the original. Approve or return to recorder. A correction after approval requires renewed approval for affected exports. |
 | Export | Generate proposed website and workbook outputs from an approved revision. In the pilot, generate previews/files only; the Foundation controls any real publication or submission. |
 
+## Visit metadata
+
+- **On-site weather:** record cloud cover (tenths), wind direction and strength, and air temperature (°C). Record water surface conditions separately. Timestamp observations and label them as crew-observed or instrument-measured as appropriate. All work offline; if a field is skipped, leave it unknown rather than assuming calm or clear.
+- **Sampling location:** after the crew is in position, request one foreground GPS fix. Store observed latitude and longitude (decimal degrees, WGS84), the phone's reported horizontal accuracy in metres, and fix timestamp. Keep these separate from the approved station pin. Show the reported accuracy and allow a retry or manual site confirmation. If permission is denied, the fix is unavailable, or accuracy is not reported, keep the missing fields blank and record the status. Flag stale or low-confidence fixes for review using a threshold agreed with the sampling lead; do not block sampling or treat a GPS fix as proof the crew is at the pin. No background tracking.
+- **Sharing:** store these fields with the visit for authorized reviewers. Put applicable weather fields into the BCLSS workbook; do not add precise GPS to the workbook or publish it to the website unless separately approved. Automatic weather enrichment is a later option and must be labeled separately from what the crew observed.
+
 ## Data and quality rules
 
 - **Station:** stable ID, lake, access type, approved pin and revision, site reference, buoy status and observation date, protocol ID/revision. Actual location is separate; the app is not a source of official station coordinates. No precise pins belong in this repository unless separately approved for public release.
@@ -53,7 +59,7 @@ Volunteers monitor Alpha, Alta, Green, Lost and Nita lakes. The routine target i
 ### Acceptance checks
 
 1. **Offline:** preload, switch to airplane mode, record half a profile, force-close and reopen, verify every saved field, then finish and reconnect. Simulate a dropped acknowledgement and retry. Exactly one server visit and the expected readings arrive.
-2. **Location and partials:** complete a dock visit without GPS; on the boat, record that the buoy is unavailable and save only the readings taken. A separate unsafe/deferred scenario creates no public value and no fabricated sample.
+2. **Location and partials:** complete a dock visit without GPS and verify that the coordinates and accuracy remain blank; capture a GPS fix with a reported accuracy on another visit and verify the fix metadata survives offline sync. Save crew-observed weather offline and confirm it appears in the workbook, not the chart feed. On the boat, record that the buoy is unavailable and save only the readings taken. A separate unsafe/deferred scenario creates no public value and no fabricated sample.
 3. **Depth and flags:** use synthetic 0, 0.5 and 1 m readings, a non-standard terminal depth, a repeated reading, a blank, and a below-zero oxygen instrument value. Verify that the reviewer can distinguish them. A partial visit with no reviewed 1 m reading produces no website point.
 4. **Review and exports:** correct a reading with a reason, then approve. The original and correction remain visible; output reflects only the approved revision. Open the workbook in Excel and Sheets, verify tab count, units, data types, notes and values against the reviewed record, and make sure the website preview contains no private fields.
 5. **Usability:** record in bright conditions with the crew's normal equipment, without operating the phone while handling the boat or probe. No missed, lost or duplicated data; no second transcription. Compare active entry and review time with the paper-plus-existing-workbook baseline, and fix any step the trial crew finds slower or harder before expansion.
