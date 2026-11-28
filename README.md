@@ -93,6 +93,14 @@ Pilot checks: open the Lost dock instructions with no internet or basemap, and r
 - **Testing:** Open **Settings → Test destination**, paste an exact Sheet or tab link or choose a workbook from a designated sandbox folder, then confirm the target. Show **TEST MODE** and the selected workbook and tab before preview or write. **Preview only** is the default; an explicit **Write test visit** action sends one clearly labeled synthetic visit via a test-only connection with no live workbook write permissions. Test destinations are stored separately, don't change station/season routes, and have no fallback to a live destination. Test visits never publish to the site or enter the BCLSS export.
 - **Checks:** Verify that the same name in two folders does not determine the destination, renaming the selected file does not change the saved ID, and a wrong tab, a viewer-only target, a live link pasted into test mode, or an unresolved mapping causes no writes. Verify an exact sandbox tab gets one synthetic visit after retries, and an in-flight route change requires reconfirmation.
 
+### Fake station for testing
+
+Use the [Demo Lake test station pack](fixtures/test-station-pack.json) as the seed for Test mode. Its draft JSON shape is for the prototype, not an implemented import contract. It contains one clearly labeled fictional dock station with a simulator-only pin, a six-depth profile and no credentials or workbook IDs. Do not use it for travel or real navigation.
+
+- Import only into **TEST MODE**. A station pack must not override the server environment or grant write access. Reject this pack and the `TEST-` station ID in production. Clearly label test drafts and preserve their test classification across restart, sync retries and exports.
+- Rehearse offline with synthetic readings at 0 m and 1 m, then pause and resume. Also try a partial profile containing only 0 m and a paper entry for a prior date. If testing location, use a simulated fix near the fake pin or the unavailable-GPS branch; never tell a volunteer to travel to it.
+- For a write test, select the sandbox workbook and tab separately in **Test destination**. With no test destination configured, preview only. Verify the test record never appears in a live workbook, public temperature feed or BCLSS export.
+
 ## Build and field-test plan
 
 | Milestone | Work and exit criteria |
