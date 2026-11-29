@@ -79,9 +79,12 @@ class GoogleSandboxModule : Module() {
       val builder = AuthorizationRequest.builder()
         .setRequestedScopes(listOf(Scope(FILE_SCOPE)))
         .setOptOutIncludingGrantedScopes(true)
-        .setPrompt(AuthorizationRequest.Prompt.CONSENT or AuthorizationRequest.Prompt.SELECT_ACCOUNT)
-      if (check.id != null) {
-        builder.addResourceParameter(ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
+      if (check.id == null) {
+        // Control: keep account choice, but don't force consent on a bare token request.
+        builder.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT)
+      } else {
+        builder.setPrompt(AuthorizationRequest.Prompt.CONSENT or AuthorizationRequest.Prompt.SELECT_ACCOUNT)
+          .addResourceParameter(ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
           .addResourceParameter(ResourceParameter.PICKER_MIMETYPES, SHEET)
           .addResourceParameter(ResourceParameter.PICKER_FILE_IDS, check.id)
       }
