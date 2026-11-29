@@ -8,7 +8,18 @@ This is a one-time setup for the person administering the app, not for each volu
 2. Set **Project name** to `WLCF Field App Test`. Accept the suggested **Project ID** or choose an available ID such as `wlcf-field-test`. The ID is globally unique and cannot be changed after creation.
 3. Under **Organization** and **Location**, select the Foundation's organization and the folder its admin recommends, or the organization itself if no folder is needed. If you only see **No organization**, or if creation is denied, ask the Foundation's Google Cloud administrator to create the project in the right place or grant you [Project Creator on that organization or folder](https://docs.cloud.google.com/resource-manager/docs/access-control-proj). Don't create the Foundation pilot under your personal account as a workaround.
 4. Click **Create**. Select the new project in the console's project picker. In [Manage Resources](https://console.cloud.google.com/cloud-resource-manager), confirm the project is under the expected organization and copy its **Project ID** (not the display name or numeric project number).
-5. Optional now: with that project selected, open the [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com) and click **Enable**. If it already shows **Manage**, it is enabled. [The Sheets API has no additional usage charge](https://developers.google.com/workspace/sheets/api/limits#pricing). Leave billing, Firebase, service accounts, API keys and OAuth clients alone at this stage.
+
+## Enable the APIs in the same project
+
+Confirm the project picker shows the project that owns the app's Android OAuth client. Each API is enabled separately. On its library page, click **Enable**; **Manage** means it is already enabled. No APIs are needed for offline-only testing.
+
+| API | When it is needed |
+| --- | --- |
+| [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) | **Required before running Check sandbox Sheet access.** The app calls Drive to verify the selected workbook is a native Sheet and the selected account can edit it. |
+| [Google Picker API](https://console.cloud.google.com/apis/library/picker.googleapis.com) | Required for the sandbox workbook selection prompt. |
+| [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com) | Required for the later Sheets read/write integration. Enabling it does **not** enable the Drive API or replace it in the sandbox check. [Sheets API usage pricing](https://developers.google.com/workspace/sheets/api/limits#pricing). |
+
+If the app says **Google refused the access check** after you select the native sandbox Sheet, confirm the **Drive API** shows **Manage**, then retry **Check sandbox Sheet access**. On the Build 14 phone test, enabling Drive resolved this exact 403. A 403 can have other causes; if Drive is already enabled, verify the account used in Picker can edit that workbook without changing its sharing. A successful check confirms file-level edit capability only; no cells are read or written.
 
 ## Configure consent for the pilot
 

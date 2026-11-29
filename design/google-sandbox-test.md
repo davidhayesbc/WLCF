@@ -4,7 +4,7 @@ This checkpoint tests Android Google OAuth and per-file consent in the offline p
 
 ## Configure Google Cloud
 
-- In the test Cloud project, enable the [Google Picker API](https://console.cloud.google.com/apis/library/picker.googleapis.com) and [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com). Keep the Sheets API enabled for the later write milestone.
+- In the same Cloud project as the Android OAuth client, enable both the **Google Drive API** and **Google Picker API**. The Sheets API does not replace Drive for this check. See [Enable the APIs in the same project](google-cloud-project-setup.md#enable-the-apis-in-the-same-project) for the links and what each API does.
 - Use the installed APK's Android OAuth registration (application ID and signing certificate SHA-1). Under **Audience**, keep **External / Testing**, list the Pixel's exact test Google account, and register only `drive.file` for this check. A web client, server-side code exchange, API key and service account are not used.
 - Keep the synthetic native demo workbook restricted; the test account must be an editor. Do not test with a live workbook.
 
@@ -31,3 +31,7 @@ Android uses Google's [native Picker authorization](https://developers.google.co
 First confirm the exact selected account is an authorized test user in Google Auth Platform → Audience (if the app is External/Testing). A Workspace account can also be subject to the organization's Google app access policy. The app cannot infer that policy from the chooser. Use the same configured Android OAuth package/certificate; do not change scopes or sharing to mask a test failure.
 
 Report the text or numeric status on the Google connection screen, and whether any Google consent screen or error was shown. P0 means the prompt did not return a grant or diagnostic payload, not proof the tester cancelled. P1 means there was an OK activity result but no payload. A Google Play services status code can distinguish errors such as developer configuration (10) or connectivity (7). No account details, tokens, or raw provider errors are shown.
+
+## If Google refuses the Sheet access check
+
+If you selected the exact native Sheet but see **Google refused the access check**, the Drive metadata request returned 403. First check that the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) shows **Manage** in the same project as your OAuth client. If it shows **Enable**, enable it and retry the same in-app check without rebuilding. If Drive is already enabled, verify the selected Google account can edit the sandbox workbook. Do not widen scopes or sharing to work around an unexplained 403.
