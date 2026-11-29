@@ -56,11 +56,20 @@ test('upgrades a v1 database in place and snapshots app initials only on a new v
   const active = openHost(':memory:');
   try {
     active.db.exec('CREATE TABLE demo_draft (id INTEGER PRIMARY KEY CHECK (id = 1), payload TEXT NOT NULL); PRAGMA user_version = 1;');
-    const { details: _details, ...old } = newDraft();
+    const { details: _details, ...base } = newDraft();
+    const old = { ...base, version: 1, step: 1, readings: [
+      { temperature: '10.4', oxygen: '8.1' }, { temperature: '-', oxygen: '' },
+    ] };
     active.db.prepare('INSERT INTO demo_draft VALUES (1, ?)').run(JSON.stringify(old));
     await migrate(active.adapter);
     assert.equal(await loadVolunteerInitials(active.adapter), '');
-    assert.deepEqual(await loadDraft(active.adapter), old);
+    const upgraded = await loadDraft(active.adapter);
+    assert.equal(upgraded?.step, 1);
+    assert.equal(upgraded?.details, undefined);
+    assert.equal(upgraded?.readings.length, 6);
+    assert.deepEqual(upgraded?.readings.slice(0, 2), old.readings);
+    assert.deepEqual(upgraded?.readings[2], { temperature: '', oxygen: '' });
+    assert.equal(active.db.prepare('SELECT payload FROM demo_draft').get()?.payload, JSON.stringify(old));
     await saveVolunteerInitials(active.adapter, 'AB/CD');
     const next = newDraft(await loadVolunteerInitials(active.adapter));
     assert.equal(next.details?.initials, 'AB/CD');

@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, AppState, KeyboardAvoidingView, Linking, Platform,
+  ActivityIndicator, AppState, Keyboard, KeyboardAvoidingView, Linking, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { requireOptionalNativeModule } from 'expo';
 import { sandboxFileId } from './src/google-sandbox-input';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
-import { advance, DEPTHS, editReading, newDraft, type DepthIndex, type Draft, type Reading } from './src/model';
+import { advance, DEPTHS, LAST_DEPTH_INDEX, editReading, newDraft, type DepthIndex, type Draft, type Reading } from './src/model';
 import { loadDraft, loadVolunteerInitials, migrate, saveDraft, saveVolunteerInitials } from './src/storage';
 import { deviceLocation, type DeviceResult } from './src/device-location';
 import { distanceMetres, fixQuality, simulateFix } from './src/location-model';
@@ -232,7 +232,6 @@ function Details({ details, section, setSection, edit, saveText, failed, retry, 
     <Text style={s.body}>Use made-up data. Leave unknown fields blank; none of these fields block saving.</Text>
     {section === 0 && <Text style={s.body}>Sampling time is local to the station ({station.timeZone}). Date and time are editable.</Text>}
     <Text accessibilityLiveRegion="polite" style={failed ? s.warning : s.status}>{saveText}</Text>
-    <Button title="Pause visit" action={pause} secondary disabled={busy} />
     {failed && <Button title="Retry local save" action={retry} secondary disabled={busy} />}
     <Text accessibilityRole="header" style={s.lead}>{group.title} · {section + 1} of {detailGroups.length}</Text>
     <View style={s.card}>
@@ -245,6 +244,7 @@ function Details({ details, section, setSection, edit, saveText, failed, retry, 
       : <Button title="Save & return to depth readings" action={resume} disabled={busy} />}
     {section > 0 && <Button title={`Back: ${detailGroups[section - 1]!.title}`} action={() => setSection(section - 1)} secondary disabled={busy} />}
     {section < detailGroups.length - 1 && <Button title="Save & go to depth readings" action={resume} secondary disabled={busy} />}
+    <Button title="Pause visit" action={pause} secondary disabled={busy} />
   </Frame>;
 }
 
@@ -351,7 +351,7 @@ function Demo({ db, initial, initialInitials }: { db: SQLiteDatabase; initial: D
     if (transition.current || !current.current) return;
     const next = advance(current.current);
     if (!next) { setValidation(true); return; }
-    void changeStep(next);
+    void changeStep(next, () => Keyboard.dismiss());
   }
 
   const saveText = { idle: '', saving: 'Saving on this phone…', saved: 'Saved on this phone',
@@ -384,18 +384,19 @@ function Demo({ db, initial, initialInitials }: { db: SQLiteDatabase; initial: D
   const depth = DEPTHS[draft.step];
   const reading = draft.readings[draft.step];
   const simulated = draft.simulation === 'none' ? null : simulateFix(draft.simulation, Date.now());
-  const showDepth = (step: DepthIndex) => current.current && void changeStep({ ...current.current, step, complete: false });
-  return <Frame>
+  const showDepth = (step: DepthIndex) => current.current && void changeStep(
+    { ...current.current, step, complete: false }, () => Keyboard.dismiss(),
+  );
+  return <Frame key={draft.complete ? 'profile' : `depth-${depth}`}>
     <Text accessibilityRole="header" style={s.title}>Demo Lake Dock</Text>
     <Text accessibilityLiveRegion="polite" style={save === 'failed' ? s.warning : s.status}>{saveText}</Text>
-    <Button title={draft.complete ? 'Back to test home' : 'Pause visit'} secondary disabled={busy}
-      action={() => current.current && void changeStep(current.current, () => setScreen('home'))} />
     {save === 'failed' && <Button title="Retry local save" action={() => current.current && void changeStep(current.current)} disabled={busy} />}
-    <Button title="Open visit details" secondary action={() => setScreen('details')} disabled={busy} />
     {draft.complete ? <View style={s.card}>
       <Text accessibilityRole="header" style={s.lead}>Demo profile saved</Text>
-      {DEPTHS.map((m, i) => <Text key={m} style={s.body}>{m} m: {draft.readings[i].temperature} °C · {draft.readings[i].oxygen} mg/L</Text>)}
-      <Button title="Edit surface reading" action={() => showDepth(0)} secondary disabled={busy} />
+      {DEPTHS.map((m, i) => <View key={m} style={s.detailField}>
+        <Text style={s.body}>{m} m: {draft.readings[i].temperature} °C · {draft.readings[i].oxygen} mg/L</Text>
+        <Button title={`Edit ${m} m reading`} action={() => showDepth(i)} secondary disabled={busy} />
+      </View>)}
     </View> : <View style={s.card}>
       <Text accessibilityRole="header" style={s.depth}>{depth} m</Text>
       <Text style={s.body}>Depth {draft.step + 1} of {DEPTHS.length}</Text>
@@ -409,9 +410,13 @@ function Demo({ db, initial, initialInitials }: { db: SQLiteDatabase; initial: D
         keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "numeric"} style={s.input} value={reading.oxygen} editable={!busy}
         maxLength={32} returnKeyType="done" onChangeText={value => type('oxygen', value)} />
       {validation && <Text accessibilityLiveRegion="polite" style={s.warning}>Enter a number in both fields before advancing. You can pause with unfinished text.</Text>}
-      <Button title={draft.step === 0 ? 'Save & next depth' : 'Save demo profile'} action={nextDepth} disabled={busy} />
-      {draft.step === 1 && <Button title="Back to 0 m" action={() => showDepth(0)} secondary disabled={busy} />}
+      <Button title={draft.step < LAST_DEPTH_INDEX ? 'Save & next depth' : 'Save demo profile'} action={nextDepth} disabled={busy} />
     </View>}
+    {!draft.complete && draft.step > 0 && <Button title={`Back to ${DEPTHS[draft.step - 1]} m`}
+      action={() => showDepth(draft.step - 1)} secondary disabled={busy} />}
+    <Button title={draft.complete ? 'Back to test home' : 'Pause visit'} secondary disabled={busy}
+      action={() => current.current && void changeStep(current.current, () => setScreen('home'))} />
+    <Button title="Open visit details" secondary action={() => setScreen('details')} disabled={busy} />
     <View style={s.card}>
       <Text accessibilityRole="header" style={s.lead}>Simulated GPS</Text>
       <Text style={s.body}>Made-up positions only. These buttons do not use device location.</Text>

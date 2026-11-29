@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { isDraft, type Draft } from './model.ts';
+import { restoreDraft, type Draft } from './model.ts';
 
 export async function migrate(db: SQLiteDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -27,8 +27,9 @@ export async function loadDraft(db: SQLiteDatabase): Promise<Draft | null> {
   const row = await db.getFirstAsync<{ payload: string }>('SELECT payload FROM demo_draft WHERE id = 1');
   if (!row) return null;
   const value: unknown = JSON.parse(row.payload);
-  if (!isDraft(value)) throw new Error('Saved demo draft could not be read');
-  return value;
+  const draft = restoreDraft(value);
+  if (!draft) throw new Error('Saved demo draft could not be read');
+  return draft;
 }
 
 export async function saveDraft(db: SQLiteDatabase, draft: Draft): Promise<void> {
