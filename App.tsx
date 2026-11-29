@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { requireOptionalNativeModule } from 'expo';
-import { demoSheetConfigId, sandboxFileId } from './src/google-sandbox-input';
+import { authorizationDiagnostic, demoSheetConfigId, sandboxFileId } from './src/google-sandbox-input';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { advance, DEPTHS, LAST_DEPTH_INDEX, editReading, newDraft, type DepthIndex, type Draft, type Reading } from './src/model';
 import { loadDemoSheet, loadDraft, loadVolunteerInitials, migrate, saveDemoSheet, saveDraft, saveVolunteerInitials } from './src/storage';
@@ -123,7 +123,8 @@ const googleSandbox = Platform.OS === 'android'
 const googleResults: Record<string, string> = {
   authorized: 'Google authorization verified. No Sheet was opened or changed.',
   confirmed: 'Google authorized this Sheet, and the selected account can edit it. No data was written.',
-  cancelled: 'Google authorization was cancelled or not completed. No data was written.',
+  prompt_closed: 'Google closed the prompt without returning authorization details (P0). No data was written.',
+  prompt_missing: 'Google returned from the prompt but supplied no authorization details (P1). No data was written.',
   no_selection: 'No file was selected. Open Google again and choose the sandbox Sheet.',
   wrong_file: 'Google returned a different file. Choose the exact sandbox Sheet.',
   invalid: 'Enter a Google Sheets link or file ID, or paste the test configuration JSON.',
@@ -194,7 +195,7 @@ function GoogleSandbox({ back, demoSheet, setDemoSheet }: {
 
   const feedback = busy ? <Text accessibilityLiveRegion="polite" style={s.body}>Running check or saving settings…</Text>
     : result !== '' ? <Text accessibilityLiveRegion="polite" style={['confirmed', 'authorized', 'config_saved', 'config_cleared'].includes(result) ? s.status : s.warning}>
-      {googleResults[result] ?? googleResults.unavailable}
+      {googleResults[result] ?? authorizationDiagnostic(result) ?? googleResults.unavailable}
     </Text> : null;
 
   return <Frame>

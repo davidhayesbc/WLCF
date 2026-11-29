@@ -23,3 +23,20 @@ export function demoSheetConfigId(value: string): string | null {
     return null;
   }
 }
+
+// Only stable result tokens are rendered; arbitrary provider messages stay private.
+export function authorizationDiagnostic(value: string): string | null {
+  const match = /^auth_status:(request|prompt):(-?\d{1,10})$/.exec(value);
+  const stage = (match?.[1] ?? value.split(':')[1]) === 'request' ? 'before the prompt' : 'after the prompt';
+  if (match) {
+    const code = Number(match[2]);
+    const hint = code === 10 ? ' Check the Android OAuth client package and signing SHA-1.'
+      : code === 7 ? ' Check your connection and retry.'
+      : code === 16 ? ' The request ended without a grant.' : '';
+    return `Google authorization did not complete ${stage} (status ${code}).${hint}`;
+  }
+  if (value === 'auth_error:request' || value === 'auth_error:prompt') {
+    return `Google authorization failed ${stage} without a status code.`;
+  }
+  return null;
+}

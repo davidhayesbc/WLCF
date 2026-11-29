@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { demoSheetConfigId, sandboxFileId } from '../src/google-sandbox-input.ts';
+import { authorizationDiagnostic, demoSheetConfigId, sandboxFileId } from '../src/google-sandbox-input.ts';
 
 test('accepts a Google Sheets link or an exact Drive ID', () => {
   const id = 'Synthetic_TEST_SheetID1';
@@ -28,4 +28,12 @@ test('accepts only a bounded version 1 test JSON for the configured sandbox', ()
   assert.equal(demoSheetConfigId(JSON.stringify({ ...config, demoSheet: 'https://example.org' })), null);
   assert.equal(demoSheetConfigId(JSON.stringify(config).padEnd(2049)), null);
   assert.equal(demoSheetConfigId('{broken'), null);
+});
+
+test('reports structured authorization stage and status, never provider text', () => {
+  assert.match(authorizationDiagnostic('auth_status:prompt:10')!, /after the prompt \(status 10\).*SHA-1/);
+  assert.match(authorizationDiagnostic('auth_status:request:7')!, /before the prompt \(status 7\).*connection/);
+  assert.match(authorizationDiagnostic('auth_error:prompt')!, /without a status code/);
+  assert.equal(authorizationDiagnostic('auth_status:prompt:10 unexpected text'), null);
+  assert.equal(authorizationDiagnostic('auth_status:unexpected:10'), null);
 });

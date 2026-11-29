@@ -7,6 +7,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationRequest.ResourceParameter
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -41,15 +42,16 @@ class GoogleSandboxModule : Module() {
         val check = pending
         if (check != null) {
           val data = result.data
-          if (result.resultCode != Activity.RESULT_OK || data == null) {
-            finish(check, "cancelled")
+          if (data == null) {
+            finish(check, if (result.resultCode == Activity.RESULT_OK) "prompt_missing" else "prompt_closed")
           } else {
             try {
               val grant = Identity.getAuthorizationClient(activity)
                 .getAuthorizationResultFromIntent(data)
-              checkGrant(check, grant)
-            } catch (_: Exception) {
-              finish(check, "authorization")
+              if (result.resultCode == Activity.RESULT_OK) checkGrant(check, grant)
+              else finish(check, "prompt_closed")
+            } catch (e: Exception) {
+              finish(check, authFailure("prompt", e))
             }
           }
         }
@@ -100,10 +102,15 @@ class GoogleSandboxModule : Module() {
             }
           }
         }
-        .addOnFailureListener { finish(check, "authorization") }
-    } catch (_: Exception) {
-      finish(check, "authorization")
+        .addOnFailureListener { finish(check, authFailure("request", it)) }
+    } catch (e: Exception) {
+      finish(check, authFailure("request", e))
     }
+  }
+
+  private fun authFailure(stage: String, error: Exception): String {
+    // Return only a stage and integer. Never expose Google messages or Intent contents.
+    return (error as? ApiException)?.statusCode?.let { "auth_status:$stage:$it" } ?: "auth_error:$stage"
   }
 
   private fun checkGrant(check: Check, grant: AuthorizationResult) {

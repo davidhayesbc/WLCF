@@ -25,3 +25,9 @@ Android uses Google's [native Picker authorization](https://developers.google.co
 2. Under **Test Google connection**, paste the JSON into **Sandbox Sheet link, ID, or test JSON**. Tap **Save demo Sheet from JSON**. Only the file ID is kept on this phone, not the pasted JSON or OAuth credentials.
 3. Tap **Check sandbox Sheet access**, choose the test account and the exact Sheet, and look for the edit-access result. The saved config does not change sharing, grant permissions, or write data.
 4. Reopen the screen and check again without repasting. **Forget saved demo Sheet** removes the ID from this phone without deleting data or revoking Google consent.
+
+## If the account chooser opens but the check fails
+
+First confirm the exact selected account is an authorized test user in Google Auth Platform → Audience (if the app is External/Testing). A Workspace account can also be subject to the organization's Google app access policy. The app cannot infer that policy from the chooser. Use the same configured Android OAuth package/certificate; do not change scopes or sharing to mask a test failure.
+
+Report the text or numeric status on the Google connection screen, and whether any Google consent screen or error was shown. P0 means the prompt did not return a grant or diagnostic payload, not proof the tester cancelled. P1 means there was an OK activity result but no payload. A Google Play services status code can distinguish errors such as developer configuration (10) or connectivity (7). No account details, tokens, or raw provider errors are shown.
