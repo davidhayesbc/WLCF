@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { advance, editReading, newDraft } from '../src/model.ts';
-import { migrate, loadDraft, loadVolunteerInitials, saveDraft, saveVolunteerInitials } from '../src/storage.ts';
+import { migrate, loadDemoSheet, loadDraft, loadVolunteerInitials, saveDemoSheet, saveDraft, saveVolunteerInitials } from '../src/storage.ts';
 
 // Exercise the production schema and bound SQL on a file-backed host SQLite database.
 function openHost(path: string) {
@@ -81,5 +81,28 @@ test('upgrades a v1 database in place and snapshots app initials only on a new v
     assert.equal(await loadVolunteerInitials(active.adapter), '');
   } finally {
     active.db.close();
+  }
+});
+
+test('migrates v2, retains the demo Sheet separately across reopen and can forget it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wlcf-config-test-'));
+  let active = openHost(join(dir, 'visit.db'));
+  const id = 'Synthetic_Demo_Sheet_0123456789';
+  try {
+    active.db.exec('CREATE TABLE app_setup (id INTEGER PRIMARY KEY, volunteer_initials TEXT NOT NULL); INSERT INTO app_setup VALUES (1, \'AB\'); PRAGMA user_version = 2;');
+    await migrate(active.adapter);
+    assert.equal(await loadDemoSheet(active.adapter), null);
+    await saveDemoSheet(active.adapter, id);
+    await assert.rejects(saveDemoSheet(active.adapter, 'https://example.org/private'));
+    active.db.close();
+    active = openHost(join(dir, 'visit.db'));
+    await migrate(active.adapter);
+    assert.equal(await loadDemoSheet(active.adapter), id);
+    assert.equal(await loadVolunteerInitials(active.adapter), 'AB');
+    await saveDemoSheet(active.adapter, null);
+    assert.equal(await loadDemoSheet(active.adapter), null);
+  } finally {
+    active.db.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

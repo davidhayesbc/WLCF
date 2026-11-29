@@ -1,6 +1,6 @@
 # Android Google sandbox authorization check
 
-This checkpoint tests Android Google OAuth and per-file consent in the offline preview. The app does not verify or store the account’s identity. It is not an app login requirement or a Sheets writer. No visits, cell contents, or GPS coordinates are sent. The private Sheet link is entered by the tester, never built into the APK.
+This checkpoint tests Android Google OAuth and per-file consent in the offline preview. The app does not verify or store the account’s identity. It is not an app login requirement or a Sheets writer. No visits, cell contents, or GPS coordinates are sent. The private Sheet link can be pasted for a one-time check or saved on the test device via JSON. No real Sheet link is built into the APK or stored in the public repo.
 
 ## Configure Google Cloud
 
@@ -14,6 +14,14 @@ This checkpoint tests Android Google OAuth and per-file consent in the offline p
 2. Reconnect to the internet. From home, tap **Test Google connection**, then **Verify Google authorization**. Choose the test account in Google’s UI. Expect **Google authorization verified** without a Sheet link or Picker. Cancel and check that it does not report success. This checks the Android OAuth registration and exact scope grant, not a Sheet’s permissions.
 3. Optionally paste the sandbox Sheet link and tap **Check sandbox Sheet access**. In Google's UI, choose the test account and select the exact Sheet. Expect confirmation that the account can edit the selected native Sheet and that no data was written. Independently check that the workbook is unchanged.
 4. Repeat and cancel; verify the app reports cancellation rather than success. Try a viewer or an account without access, an invalid link, a non-native file and a different target. None should be confirmed. Switch back to the correct account and retry.
-5. Exit and reopen the app; no Sheet link or auth state should be retained in app storage. Local drafts should still be present. The Google account can remove its app grant at [Google Account connections](https://myaccount.google.com/connections).
+5. Exit and reopen the app. A manually pasted link is not retained, unless you explicitly saved a demo config. No OAuth credentials are stored by the app. Local drafts should still be present. The Google account can remove its app grant at [Google Account connections](https://myaccount.google.com/connections).
 
 Android uses Google's [native Picker authorization](https://developers.google.com/workspace/drive/picker/guides/desktop-mobile-picker#use_the_google_picker_with_android_apps). The authorization-only check discards the token without making a Drive request. The Sheet access check holds it only in native memory for one Drive metadata GET. No refresh token, logging, redirect, cell read or write. The app checks the selected ID, MIME type and file-level edit capability. File-level edit capability does not guarantee permission to write protected tabs or ranges. iOS stays offline; its OAuth flow and the actual delivery provider are separate work. Local checks do not prove Google's OAuth consent succeeds on the Pixel.
+
+
+## Save a private demo Sheet configuration
+
+1. Copy the [test JSON example](../fixtures/demo-sheet-config.example.json) and replace the placeholder with the link or ID for the authorized **native** demo Sheet. Share a filled copy only with approved testers; never commit it.
+2. Under **Test Google connection**, paste the JSON into **Sandbox Sheet link, ID, or test JSON**. Tap **Save demo Sheet from JSON**. Only the file ID is kept on this phone, not the pasted JSON or OAuth credentials.
+3. Tap **Check sandbox Sheet access**, choose the test account and the exact Sheet, and look for the edit-access result. The saved config does not change sharing, grant permissions, or write data.
+4. Reopen the screen and check again without repasting. **Forget saved demo Sheet** removes the ID from this phone without deleting data or revoking Google consent.

@@ -5,10 +5,10 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { requireOptionalNativeModule } from 'expo';
-import { sandboxFileId } from './src/google-sandbox-input';
+import { demoSheetConfigId, sandboxFileId } from './src/google-sandbox-input';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { advance, DEPTHS, LAST_DEPTH_INDEX, editReading, newDraft, type DepthIndex, type Draft, type Reading } from './src/model';
-import { loadDraft, loadVolunteerInitials, migrate, saveDraft, saveVolunteerInitials } from './src/storage';
+import { loadDemoSheet, loadDraft, loadVolunteerInitials, migrate, saveDemoSheet, saveDraft, saveVolunteerInitials } from './src/storage';
 import { deviceLocation, type DeviceResult } from './src/device-location';
 import { distanceMetres, fixQuality, simulateFix } from './src/location-model';
 import pack from './fixtures/test-station-pack.json';
@@ -126,7 +126,11 @@ const googleResults: Record<string, string> = {
   cancelled: 'Google authorization was cancelled or not completed. No data was written.',
   no_selection: 'No file was selected. Open Google again and choose the sandbox Sheet.',
   wrong_file: 'Google returned a different file. Choose the exact sandbox Sheet.',
-  invalid: 'Enter a Google Sheets link or file ID.',
+  invalid: 'Enter a Google Sheets link or file ID, or paste the test configuration JSON.',
+  config_invalid: 'Use version 1 test JSON with a native demo Sheet link or file ID.',
+  config_saved: 'Demo Sheet saved on this phone. Tap Check sandbox Sheet access to verify it.',
+  config_cleared: 'Demo Sheet removed from this phone.',
+  config_failed: 'Could not change the saved demo Sheet. Try again.',
   not_native: 'This is not a native Google Sheet. Use a converted or blank sandbox Sheet.',
   not_editor: 'This Google account cannot edit the sandbox. Use an account with Editor access.',
   not_found: 'The Sheet was not visible to this account. Check its link and sharing.',
@@ -137,7 +141,9 @@ const googleResults: Record<string, string> = {
   busy: 'A Google check is already running.',
 };
 
-function GoogleSandbox({ back }: { back: () => void }) {
+function GoogleSandbox({ back, demoSheet, setDemoSheet }: {
+  back: () => void; demoSheet: string | null; setDemoSheet: (id: string | null) => Promise<void>;
+}) {
   const [link, setLink] = useState('');
   const [result, setResult] = useState('');
   const [mode, setMode] = useState<'account' | 'sheet'>('account');
@@ -145,10 +151,30 @@ function GoogleSandbox({ back }: { back: () => void }) {
   const inFlight = useRef(false);
   const module = googleSandbox;
 
+  async function saveConfig(clear = false) {
+    if (inFlight.current) return;
+    setMode('sheet');
+    const id = clear ? null : demoSheetConfigId(link);
+    if (!clear && !id) { setResult('config_invalid'); return; }
+    inFlight.current = true;
+    setBusy(true);
+    setResult('');
+    try {
+      await setDemoSheet(id);
+      setLink('');
+      setResult(clear ? 'config_cleared' : 'config_saved');
+    } catch {
+      setResult('config_failed');
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
   async function connect(mode: 'account' | 'sheet') {
     if (inFlight.current || !module) return;
     setMode(mode);
-    const id = mode === 'sheet' ? sandboxFileId(link) : null;
+    const id = mode === 'sheet' ? (link.trim() ? sandboxFileId(link) ?? demoSheetConfigId(link) : demoSheet) : null;
     if (mode === 'sheet' && !id) {
       setResult('invalid');
       return;
@@ -166,8 +192,8 @@ function GoogleSandbox({ back }: { back: () => void }) {
     }
   }
 
-  const feedback = busy ? <Text accessibilityLiveRegion="polite" style={s.body}>Waiting for Google…</Text>
-    : result !== '' ? <Text accessibilityLiveRegion="polite" style={result === 'confirmed' || result === 'authorized' ? s.status : s.warning}>
+  const feedback = busy ? <Text accessibilityLiveRegion="polite" style={s.body}>Running check or saving settings…</Text>
+    : result !== '' ? <Text accessibilityLiveRegion="polite" style={['confirmed', 'authorized', 'config_saved', 'config_cleared'].includes(result) ? s.status : s.warning}>
       {googleResults[result] ?? googleResults.unavailable}
     </Text> : null;
 
@@ -177,13 +203,17 @@ function GoogleSandbox({ back }: { back: () => void }) {
     <Button title="Verify Google authorization" action={() => void connect('account')} disabled={busy || !module} />
     {mode === 'account' && feedback}
     <Text style={s.body}>Optional: check edit access to a separate test Sheet. Choose the same test account. No cells are read or written.</Text>
-    <Text style={s.label}>Sandbox Sheet link or ID</Text>
-    <TextInput accessibilityLabel="Sandbox Sheet link or ID" value={link} maxLength={2048}
-      autoCapitalize="none" autoCorrect={false} editable={!busy} style={s.input}
+    <Text style={s.label}>Sandbox Sheet link, ID, or test JSON</Text>
+    {demoSheet && <Text style={s.status}>Demo Sheet configured on this phone.</Text>}
+    <TextInput accessibilityLabel="Sandbox Sheet link, ID, or test JSON" value={link} maxLength={2048} multiline
+      autoCapitalize="none" autoCorrect={false} editable={!busy} style={[s.input, s.configInput]}
       onChangeText={text => { setLink(text); if (mode === 'sheet') setResult(''); }} />
     <Button title="Check sandbox Sheet access"
       action={() => void connect('sheet')} disabled={busy || !module} />
     {mode === 'sheet' && feedback}
+    {link.trim().startsWith('{') && <Button title="Save demo Sheet from JSON" secondary
+      action={() => void saveConfig()} disabled={busy} />}
+    {demoSheet && <Button title="Forget saved demo Sheet" secondary action={() => void saveConfig(true)} disabled={busy} />}
     <Button title="Back to test home" action={back} secondary disabled={busy} />
   </Frame>;
 }
@@ -289,7 +319,10 @@ function AppSetup({ initial, save, back }: { initial: string; save: (value: stri
   </Frame>;
 }
 
-function Demo({ db, initial, initialInitials }: { db: SQLiteDatabase; initial: Draft | null; initialInitials: string }) {
+function Demo({ db, initial, initialInitials, initialDemoSheet }: {
+  db: SQLiteDatabase; initial: Draft | null; initialInitials: string; initialDemoSheet: string | null;
+}) {
+  const [demoSheet, setDemoSheet] = useState(initialDemoSheet);
   const [initials, setInitials] = useState(initialInitials);
   const [draft, setDraft] = useState<Draft | null>(initial);
   const current = useRef(draft);
@@ -374,7 +407,8 @@ function Demo({ db, initial, initialInitials }: { db: SQLiteDatabase; initial: D
     setSection={setDetailSection} edit={editDetail} saveText={saveText} failed={save === 'failed'} busy={busy}
     retry={() => current.current && void changeStep(current.current)}
     resume={() => leaveDetails('visit')} pause={() => leaveDetails('home')} />;
-  if (screen === 'google') return <GoogleSandbox back={() => setScreen('home')} />;
+  if (screen === 'google') return <GoogleSandbox back={() => setScreen('home')} demoSheet={demoSheet}
+    setDemoSheet={async id => { await saveDemoSheet(db, id); setDemoSheet(id); }} />;
   if (screen === 'gps') return <GpsCheck back={() => setScreen('home')} />;
   if (screen === 'home' || !draft) return <Frame>
     <Text accessibilityRole="header" style={s.title}>Whistler Lakes</Text>
@@ -446,7 +480,7 @@ function Demo({ db, initial, initialInitials }: { db: SQLiteDatabase; initial: D
 
 function Bootstrap() {
   const [attempt, setAttempt] = useState(0);
-  const [data, setData] = useState<{ db: SQLiteDatabase; draft: Draft | null; initials: string } | 'failed' | null>(null);
+  const [data, setData] = useState<{ db: SQLiteDatabase; draft: Draft | null; initials: string; demoSheet: string | null } | 'failed' | null>(null);
   useEffect(() => {
     let active = true;
     let db: SQLiteDatabase | undefined;
@@ -456,7 +490,8 @@ function Bootstrap() {
         await migrate(db);
         const draft = await loadDraft(db);
         const initials = await loadVolunteerInitials(db);
-        if (active) setData({ db, draft, initials });
+        const demoSheet = await loadDemoSheet(db);
+        if (active) setData({ db, draft, initials, demoSheet });
         else await db.closeAsync();
       } catch {
         if (db) await db.closeAsync().catch(() => {});
@@ -472,7 +507,7 @@ function Bootstrap() {
     <Button title="Retry opening" action={() => { setData(null); setAttempt(n => n + 1); }} />
   </Frame>;
   if (!data) return <Frame><ActivityIndicator color={TEAL} /><Text style={s.body}>Opening local storage…</Text></Frame>;
-  return <Demo db={data.db} initial={data.draft} initialInitials={data.initials} />;
+  return <Demo db={data.db} initial={data.draft} initialInitials={data.initials} initialDemoSheet={data.demoSheet} />;
 }
 
 export default function App() {
@@ -492,6 +527,7 @@ const s = StyleSheet.create({
   detailField: { gap: 7 },
   choiceSelected: { borderWidth: 3 },
   input: { minHeight: 54, borderWidth: 2, borderColor: '#4c6f79', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 8, color: INK, fontSize: 22 },
+  configInput: { maxHeight: 144 },
   button: { minHeight: 52, backgroundColor: TEAL, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 },
   secondary: { backgroundColor: '#e5f1f1', borderColor: '#42747b', borderWidth: 1 },
   dim: { opacity: 0.58 },

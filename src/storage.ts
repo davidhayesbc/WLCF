@@ -1,10 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { sandboxFileId } from './google-sandbox-input.ts';
 import { restoreDraft, type Draft } from './model.ts';
 
 export async function migrate(db: SQLiteDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const version = row?.user_version;
-  if (version === 0 || version === 1) {
+  if (version === 0 || version === 1 || version === 2) {
     await db.withExclusiveTransactionAsync(async tx => {
       await tx.execAsync(`
         CREATE TABLE IF NOT EXISTS demo_draft (
@@ -15,10 +16,14 @@ export async function migrate(db: SQLiteDatabase): Promise<void> {
           id INTEGER PRIMARY KEY CHECK (id = 1),
           volunteer_initials TEXT NOT NULL
         );
-        PRAGMA user_version = 2;
+        CREATE TABLE IF NOT EXISTS demo_sheet (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          file_id TEXT NOT NULL
+        );
+        PRAGMA user_version = 3;
       `);
     });
-  } else if (version !== 2) {
+  } else if (version !== 3) {
     throw new Error('Unsupported draft schema');
   }
 }
@@ -55,5 +60,25 @@ export async function saveVolunteerInitials(db: SQLiteDatabase, value: string): 
       'INSERT INTO app_setup (id, volunteer_initials) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET volunteer_initials = excluded.volunteer_initials',
       value,
     );
+  });
+}
+
+
+export async function loadDemoSheet(db: SQLiteDatabase): Promise<string | null> {
+  const row = await db.getFirstAsync<{ file_id: string }>('SELECT file_id FROM demo_sheet WHERE id = 1');
+  return row && sandboxFileId(row.file_id) === row.file_id ? row.file_id : null;
+}
+
+export async function saveDemoSheet(db: SQLiteDatabase, fileId: string | null): Promise<void> {
+  if (fileId !== null && sandboxFileId(fileId) !== fileId) throw new Error('Invalid demo Sheet ID');
+  await db.withExclusiveTransactionAsync(async tx => {
+    if (fileId === null) {
+      await tx.execAsync('DELETE FROM demo_sheet WHERE id = 1');
+    } else {
+      await tx.runAsync(
+        'INSERT INTO demo_sheet (id, file_id) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET file_id = excluded.file_id',
+        fileId,
+      );
+    }
   });
 }
