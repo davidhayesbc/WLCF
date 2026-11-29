@@ -117,12 +117,13 @@ function GpsCheck({ back }: { back: () => void }) {
 }
 
 const googleSandbox = Platform.OS === 'android'
-  ? requireOptionalNativeModule<{ check(id: string): Promise<string> }>('WlcfGoogleSandbox')
+  ? requireOptionalNativeModule<{ check(id: string): Promise<string>; checkAuthorization(): Promise<string> }>('WlcfGoogleSandbox')
   : null;
 
 const googleResults: Record<string, string> = {
+  authorized: 'Google authorization verified. No Sheet was opened or changed.',
   confirmed: 'Google authorized this Sheet, and the selected account can edit it. No data was written.',
-  cancelled: 'Google authorization was cancelled. No data was written.',
+  cancelled: 'Google authorization was cancelled or not completed. No data was written.',
   no_selection: 'No file was selected. Open Google again and choose the sandbox Sheet.',
   wrong_file: 'Google returned a different file. Choose the exact sandbox Sheet.',
   invalid: 'Enter a Google Sheets link or file ID.',
@@ -139,14 +140,16 @@ const googleResults: Record<string, string> = {
 function GoogleSandbox({ back }: { back: () => void }) {
   const [link, setLink] = useState('');
   const [result, setResult] = useState('');
+  const [mode, setMode] = useState<'account' | 'sheet'>('account');
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const module = googleSandbox;
 
-  async function connect() {
+  async function connect(mode: 'account' | 'sheet') {
     if (inFlight.current || !module) return;
-    const id = sandboxFileId(link);
-    if (!id) {
+    setMode(mode);
+    const id = mode === 'sheet' ? sandboxFileId(link) : null;
+    if (mode === 'sheet' && !id) {
       setResult('invalid');
       return;
     }
@@ -154,7 +157,7 @@ function GoogleSandbox({ back }: { back: () => void }) {
     setBusy(true);
     setResult('');
     try {
-      setResult(await module.check(id));
+      setResult(id ? await module.check(id) : await module.checkAuthorization());
     } catch {
       setResult('unavailable');
     } finally {
@@ -163,18 +166,24 @@ function GoogleSandbox({ back }: { back: () => void }) {
     }
   }
 
+  const feedback = busy ? <Text accessibilityLiveRegion="polite" style={s.body}>Waiting for Google…</Text>
+    : result !== '' ? <Text accessibilityLiveRegion="polite" style={result === 'confirmed' || result === 'authorized' ? s.status : s.warning}>
+      {googleResults[result] ?? googleResults.unavailable}
+    </Text> : null;
+
   return <Frame>
-    <Text accessibilityRole="header" style={s.title}>Google sandbox</Text>
-    <Text style={s.body}>Optional Android check. Use a separate test Sheet, not a live workbook. Google opens to let you choose your test account and confirm the exact Sheet. The app checks access without reading any cells or writing data.</Text>
+    <Text accessibilityRole="header" style={s.title}>Google connection</Text>
+    <Text style={s.body}>Verify that Google can authorize the app. Choose your test account in Google's prompt. No Sheet link is needed.</Text>
+    <Button title="Verify Google authorization" action={() => void connect('account')} disabled={busy || !module} />
+    {mode === 'account' && feedback}
+    <Text style={s.body}>Optional: check edit access to a separate test Sheet. Choose the same test account. No cells are read or written.</Text>
     <Text style={s.label}>Sandbox Sheet link or ID</Text>
     <TextInput accessibilityLabel="Sandbox Sheet link or ID" value={link} maxLength={2048}
       autoCapitalize="none" autoCorrect={false} editable={!busy} style={s.input}
-      onChangeText={text => { setLink(text); setResult(''); }} />
-    <Button title={busy ? 'Waiting for Google…' : 'Connect Google and check Sheet'}
-      action={() => void connect()} disabled={busy || !module} />
-    {result !== '' && <Text accessibilityLiveRegion="polite" style={result === 'confirmed' ? s.status : s.warning}>
-      {googleResults[result] ?? googleResults.unavailable}
-    </Text>}
+      onChangeText={text => { setLink(text); if (mode === 'sheet') setResult(''); }} />
+    <Button title="Check sandbox Sheet access"
+      action={() => void connect('sheet')} disabled={busy || !module} />
+    {mode === 'sheet' && feedback}
     <Button title="Back to test home" action={back} secondary disabled={busy} />
   </Frame>;
 }
@@ -378,7 +387,7 @@ function Demo({ db, initial, initialInitials }: { db: SQLiteDatabase; initial: D
     {draft && <Button title="Open visit details" secondary action={() => setScreen('details')} disabled={busy} />}
     <Button title="App setup" secondary action={() => setScreen('setup')} disabled={busy} />
     <Button title="Open device GPS check" secondary action={() => setScreen('gps')} disabled={busy} />
-    {googleSandbox && <Button title="Test Google sandbox" secondary action={() => setScreen('google')} disabled={busy} />}
+    {googleSandbox && <Button title="Test Google connection" secondary action={() => setScreen('google')} disabled={busy} />}
   </Frame>;
 
   const depth = DEPTHS[draft.step];

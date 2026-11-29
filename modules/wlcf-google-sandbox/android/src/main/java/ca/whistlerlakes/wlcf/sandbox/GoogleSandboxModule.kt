@@ -21,28 +21,19 @@ private const val SHEET = "application/vnd.google-apps.spreadsheet"
 private const val FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 
 class GoogleSandboxModule : Module() {
-  private data class Check(val id: String, val promise: Promise)
+  private data class Check(val id: String?, val promise: Promise)
   private val main = Handler(Looper.getMainLooper())
   private var pending: Check? = null
 
   override fun definition() = ModuleDefinition {
     Name("WlcfGoogleSandbox")
 
+    AsyncFunction("checkAuthorization") { promise: Promise ->
+      requestCheck(null, promise)
+    }
+
     AsyncFunction("check") { id: String, promise: Promise ->
-      main.post {
-        when {
-          pending != null -> promise.resolve("busy")
-          !id.matches(Regex("[A-Za-z0-9_-]{10,150}")) -> promise.resolve("invalid")
-          else -> {
-            val activity = appContext.currentActivity
-            if (activity == null || activity.isFinishing) {
-              promise.resolve("unavailable")
-            } else {
-              begin(activity, Check(id, promise))
-            }
-          }
-        }
-      }
+      requestCheck(id, promise)
     }
 
     OnActivityResult { activity, result ->
@@ -68,17 +59,31 @@ class GoogleSandboxModule : Module() {
     OnDestroy { main.post { pending = null } }
   }
 
+  private fun requestCheck(id: String?, promise: Promise) {
+    main.post {
+      val activity = appContext.currentActivity
+      when {
+        pending != null -> promise.resolve("busy")
+        id != null && !id.matches(Regex("[A-Za-z0-9_-]{10,150}")) -> promise.resolve("invalid")
+        activity == null || activity.isFinishing -> promise.resolve("unavailable")
+        else -> begin(activity, Check(id, promise))
+      }
+    }
+  }
+
   private fun begin(activity: Activity, check: Check) {
     pending = check
     try {
-      val request = AuthorizationRequest.builder()
+      val builder = AuthorizationRequest.builder()
         .setRequestedScopes(listOf(Scope(FILE_SCOPE)))
         .setOptOutIncludingGrantedScopes(true)
         .setPrompt(AuthorizationRequest.Prompt.CONSENT or AuthorizationRequest.Prompt.SELECT_ACCOUNT)
-        .addResourceParameter(ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
-        .addResourceParameter(ResourceParameter.PICKER_MIMETYPES, SHEET)
-        .addResourceParameter(ResourceParameter.PICKER_FILE_IDS, check.id)
-        .build()
+      if (check.id != null) {
+        builder.addResourceParameter(ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
+          .addResourceParameter(ResourceParameter.PICKER_MIMETYPES, SHEET)
+          .addResourceParameter(ResourceParameter.PICKER_FILE_IDS, check.id)
+      }
+      val request = builder.build()
       // Use listeners independent of the Activity lifecycle; the picker pauses it.
       Identity.getAuthorizationClient(activity).authorize(request)
         .addOnSuccessListener { result ->
@@ -102,17 +107,24 @@ class GoogleSandboxModule : Module() {
   }
 
   private fun checkGrant(check: Check, grant: AuthorizationResult) {
-    val picked = grant.tokenResponseParams?.getString("picked_file_ids")
     val token = grant.accessToken
+    val id = check.id
+    val hasExactGrant = !token.isNullOrBlank() && grant.grantedScopes.toSet() == setOf(FILE_SCOPE)
+    if (id == null) {
+      // This verifies the OAuth grant only. Do not make a request or expose the token.
+      finish(check, if (hasExactGrant) "authorized" else "authorization")
+      return
+    }
+    val picked = grant.tokenResponseParams?.getString("picked_file_ids")
     when {
       picked.isNullOrEmpty() -> finish(check, "no_selection")
-      picked != check.id -> finish(check, "wrong_file")
-      token.isNullOrBlank() || grant.grantedScopes.toSet() != setOf(FILE_SCOPE) ->
+      picked != id -> finish(check, "wrong_file")
+      !hasExactGrant || token == null ->
         finish(check, "authorization")
       else -> {
         // The token stays native and is only used for a single read; never store or log it.
         Thread {
-          val result = readMetadata(check.id, token)
+          val result = readMetadata(id, token)
           main.post { finish(check, result) }
         }.start()
       }

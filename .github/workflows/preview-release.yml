@@ -47,6 +47,7 @@ jobs:
           [[ "$core" =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
           version="${core}-preview.${number}"
           tag="v$version"
+          apk="WLCF-Field-App-$tag.apk"
           dir="$(mktemp -d)"
           trap 'rm -rf -- "$dir"' EXIT
           existing=false
@@ -58,9 +59,10 @@ jobs:
           fi
           # A retry must not replace an already-published version.
           if [[ "$existing" == true ]]; then
-            jq -e --arg sha "$sha" --arg tag "$tag" '
+            jq -e --arg sha "$sha" --arg tag "$tag" --arg apk "$apk" '
               .tag_name == $tag and .target_commitish == $sha and .draft == false and .prerelease == true and
-              ([.assets[].name] | sort) == ["SHA256SUMS.txt","WLCF-Milestone-1.apk"]
+              ((([.assets[].name] | sort) == ["SHA256SUMS.txt","WLCF-Milestone-1.apk"]) or
+               (([.assets[].name] | sort) == ["SHA256SUMS.txt",$apk]))
             ' "$dir/release.json" >/dev/null
             ref="$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)"
             [[ "$ref" == "$sha" ]]
@@ -85,8 +87,7 @@ jobs:
           grep -Eq "^Run: $SOURCE_RUN_ID \\(attempt [0-9]+\\)$" "$dir/build.txt"
           [[ "$(wc -l < "$dir/SHA256SUMS")" == 1 ]]
           grep -Ex '[0-9a-f]{64}  WLCF-Milestone-1[.]apk' "$dir/SHA256SUMS"
-          mv "$dir/SHA256SUMS" "$dir/SHA256SUMS.txt"
-          (cd "$dir" && sha256sum -c SHA256SUMS.txt)
+          (cd "$dir" && sha256sum -c SHA256SUMS)
           grep -Fx 'Number of signers: 1' "$dir/signing.txt"
           grep -Fx 'Verified using v3 scheme (APK Signature Scheme v3): true' "$dir/signing.txt"
           cert="$(sed -nE 's/^(Signer #1|V3[.]0 Signer:) certificate SHA-256 digest: ([0-9a-f]{64})$/\2/p' "$dir/signing.txt")"
@@ -106,6 +107,9 @@ jobs:
           if grep -Fxq 'Google sandbox: read-only access check' "$dir/build.txt"; then
             auth_note='An optional Android Google sandbox check reads selected-file metadata; it does not read cells or write data.'
           fi
+          if grep -Fxq 'Google connection: authorization-only check' "$dir/build.txt"; then
+            auth_note='Test Google connection verifies OAuth without a Sheet. The separate Sheet access check does not read or write cells.'
+          fi
           details_note=''
           if grep -Fxq 'Field details: offline' "$dir/build.txt"; then
             details_note='Includes offline visit, conditions, water and instrument fields with configurable dropdowns.'
@@ -113,7 +117,7 @@ jobs:
           cat > "$dir/notes.md" <<NOTES
           Android preview for the WLCF phone test. Demo Lake is fictional; use made-up readings only. Capture works offline. No visit uploads or background location. $auth_note $details_note Intended for ARM64 phones such as the Pixel 10 Pro.
 
-          **Install:** download \`WLCF-Milestone-1.apk\` under Assets. [Phone test checklist](https://github.com/$GITHUB_REPOSITORY/blob/main/design/milestone-1-test.md).
+          **Install:** download \`$apk\` under Assets. [Phone test checklist](https://github.com/$GITHUB_REPOSITORY/blob/main/design/milestone-1-test.md).
 
           Built and verified by [Android preview APK run $SOURCE_RUN_ID](https://github.com/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID) from \`$sha\`.
           App version: $version (Android versionCode: $number)
@@ -121,11 +125,13 @@ jobs:
           NOTES
           grep -Fx 'Signing: persistent preview key' "$dir/build.txt"
           printf '\nSigned with the persistent WLCF key. In-place updates require the same package and signing key.\n' >> "$dir/notes.md"
-          page="$(gh release create "$tag" "$dir/WLCF-Milestone-1.apk" "$dir/SHA256SUMS.txt" \
+          mv "$dir/WLCF-Milestone-1.apk" "$dir/$apk"
+          (cd "$dir" && sha256sum "$apk" > SHA256SUMS.txt)
+          page="$(gh release create "$tag" "$dir/$apk" "$dir/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --target "$sha" --prerelease --latest=false \
             --title "WLCF Android $tag" --notes-file "$dir/notes.md")"
           curl --fail --silent --show-error --location --retry 4 "$page" -o /dev/null
           curl --fail --silent --show-error --location --retry 4 \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/WLCF-Milestone-1.apk" -o "$dir/public.apk"
-          cmp "$dir/WLCF-Milestone-1.apk" "$dir/public.apk"
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$apk" -o "$dir/public.apk"
+          cmp "$dir/$apk" "$dir/public.apk"
           printf 'Verified public prerelease: %s\n' "$page" >> "$GITHUB_STEP_SUMMARY"
