@@ -22,7 +22,8 @@ private const val SHEET = "application/vnd.google-apps.spreadsheet"
 private const val FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 
 class GoogleSandboxModule : Module() {
-  private data class Check(val id: String?, val promise: Promise)
+  private data class Check(val id: String?, val promise: Promise, val mode: String = "check",
+    val actor: String = "", val visit: String = "", val payload: String = "")
   private val main = Handler(Looper.getMainLooper())
   private var pending: Check? = null
 
@@ -35,6 +36,16 @@ class GoogleSandboxModule : Module() {
 
     AsyncFunction("check") { id: String, promise: Promise ->
       requestCheck(id, promise)
+    }
+
+    AsyncFunction("connectDemo") { id: String, promise: Promise ->
+      requestCheck(id, promise, "connect")
+    }
+    AsyncFunction("writeDemo") { id: String, actor: String, visit: String, payload: String, promise: Promise ->
+      requestCheck(id, promise, "write", actor, visit, payload)
+    }
+    AsyncFunction("readDemo") { id: String, promise: Promise ->
+      requestCheck(id, promise, "history")
     }
 
     OnActivityResult { activity, result ->
@@ -61,14 +72,15 @@ class GoogleSandboxModule : Module() {
     OnDestroy { main.post { pending = null } }
   }
 
-  private fun requestCheck(id: String?, promise: Promise) {
+  private fun requestCheck(id: String?, promise: Promise, mode: String = "check",
+    actor: String = "", visit: String = "", payload: String = "") {
     main.post {
       val activity = appContext.currentActivity
       when {
         pending != null -> promise.resolve("busy")
         id != null && !id.matches(Regex("[A-Za-z0-9_-]{10,150}")) -> promise.resolve("invalid")
         activity == null || activity.isFinishing -> promise.resolve("unavailable")
-        else -> begin(activity, Check(id, promise))
+        else -> begin(activity, Check(id, promise, mode, actor, visit, payload))
       }
     }
   }
@@ -134,7 +146,13 @@ class GoogleSandboxModule : Module() {
       else -> {
         // The token stays native and is only used for a single read; never store or log it.
         Thread {
-          val result = readMetadata(id, token)
+          val api = DemoSheetApi(id, token)
+          val result = when (check.mode) {
+            "connect" -> api.connect()
+            "write" -> api.submit(check.actor, check.visit, check.payload)
+            "history" -> api.history()
+            else -> readMetadata(id, token)
+          }
           main.post { finish(check, result) }
         }.start()
       }

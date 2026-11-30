@@ -103,6 +103,7 @@ jobs:
           printf '%s\n' 'Google sandbox: read-only access check' >> dist/build.txt
           printf '%s\n' 'Google connection: authorization-only check' >> dist/build.txt
           printf '%s\n' 'Field details: offline' >> dist/build.txt
+          printf '%s\n' 'Demo Sheet: explicit send and sample history' >> dist/build.txt
           cat dist/build.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

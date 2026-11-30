@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { makeDemoPayload, parseSamples, serialDate, serialTime } from '../src/demo-exchange.ts';
+import { bundledStation, newVisit, type Visit } from '../src/visits.ts';
+
+function finished(): Visit {
+  const visit = newVisit('demo-visit-01234', bundledStation, 'paper', 'XY', new Date('2026-05-04T20:00:00Z'));
+  return {
+    ...visit,
+    status: 'partial',
+    details: { ...visit.details, date: '2026-05-01', time: '09:05' },
+    reason: 'Do not send this free text',
+    location: 'good',
+    observations: [
+      { depth: '0', temperature: '17.4', oxygen: '9.1', recorded: true },
+      { depth: '1.00', temperature: '16.6', oxygen: '', recorded: true },
+      { depth: '1.00', temperature: '16.6', oxygen: '8.5', recorded: true },
+      { depth: '2.50', temperature: '13.1', oxygen: '', recorded: false },
+    ],
+  };
+}
+
+test('demo send uses a closed payload, retaining repeats and missing values but excluding private details', () => {
+  const payload = makeDemoPayload(finished());
+  assert.ok(payload);
+  assert.deepEqual(JSON.parse(payload), {
+    schema: 1, id: 'demo-visit-01234', date: '2026-05-01', time: '09:05', source: 'paper', status: 'partial',
+    readings: [['0', '17.4', '9.1'], ['1.00', '16.6', ''], ['1.00', '16.6', '8.5']],
+  });
+  assert.ok(!payload.includes('XY') && !payload.includes('free text') && !payload.includes('location'));
+});
+
+test('drafts, samples and imported stations cannot produce demo send payloads', () => {
+  const saved = finished();
+  assert.equal(makeDemoPayload({ ...saved, status: 'draft' }), null);
+  assert.equal(makeDemoPayload({ ...saved, station: { ...saved.station, bundledDemo: false } }), null);
+  assert.equal(makeDemoPayload({ ...saved, station: { ...saved.station, packId: 'another-pack' } }), null);
+  const app = parseSamples([{ kind: 'app', payload: makeDemoPayload(saved) }]);
+  assert.equal(app.length, 1);
+  assert.equal(makeDemoPayload(app[0].visit), null, 'server history should never be eligible to send again');
+});
+
+test('Google serial date and time are interpreted without changing the zone or accepting impossible dates', () => {
+  assert.equal(serialDate(25569), '1970-01-01');
+  assert.equal(serialDate(25569.75), '1970-01-01');
+  assert.equal(serialTime(0.5), '12:00:00');
+  assert.equal(serialTime(0), '00:00:00');
+  assert.equal(serialTime(1), '');
+  assert.equal(serialDate('2026-02-30'), '');
+  assert.equal(serialDate('April 21'), '');
+});
+
+const header = ['Depth (m)', 'Temp. (°C)', 'D.O. (mg/L)'];
+const identity = [['YOUR DATA'], ['Synthetic Lake'], ['Practice Dock'], [25569], [0.5]];
+function sample(sampleId: number, i = identity, profile: unknown[][] = [header, [0, 13.25, 9.75]]) {
+  return { kind: 'legacy', sampleId, identity: i, profile };
+}
+
+test('real template header shape imports numeric values, retains repeats, and never promotes blank or text DO to zero', () => {
+  const file = sample(123, identity, [
+    header, [0, 13.25, 9.75], [0.5, 11.2, 'n/a'], [0.5, 11.1, 0], [1, '', ''],
+    [-1, 12, 5], [2, '=SUM(11,1)', null], [3, '', '7.50'],
+  ]);
+  const samples = parseSamples([file]);
+  assert.equal(samples.length, 1);
+  const v = samples[0].visit;
+  assert.equal(v.station.lake, 'Synthetic Lake');
+  assert.equal(v.station.name, 'Practice Dock');
+  assert.equal(v.station.bundledDemo, false);
+  assert.deepEqual(v.details, { date: '1970-01-01', time: '12:00:00' });
+  assert.deepEqual(v.observations.map(o => [o.depth, o.temperature, o.oxygen]), [
+    ['0', '13.25', '9.75'], ['0.5', '11.2', ''], ['0.5', '11.1', '0'], ['3', '', '7.50'],
+  ]);
+  assert.equal(makeDemoPayload(v), null);
+});
+
+test('rejects example columns, empty templates, mismatched profile headers and invalid app entries', () => {
+  const samples = parseSamples([
+    sample(101, [['EXAMPLE DATA'], ['Not actual']], [header, [0, 20, 8]]),
+    sample(102, identity, [header, [0], [1, '', '']]),
+    sample(103, identity, [['Level', 'Wind', 'Air'], [1, 2, 3]]),
+    { kind: 'app', payload: '{' },
+    null,
+    [],
+  ]);
+  assert.deepEqual(samples, []);
+});
+
+test('coalesces duplicate source keys but not duplicate recorded depths', () => {
+  const one = sample(124, identity, [header, [0, 12, 9], [0, 12, 8]]);
+  const rows = parseSamples([one, one]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].visit.observations.length, 2);
+});

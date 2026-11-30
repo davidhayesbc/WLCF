@@ -1,6 +1,6 @@
 # Field App screen mockups
 
-**Next offline UX milestone.** This is the current screen design, not a release or a device test report. Everything shown is synthetic except the Foundation branding. The existing [signed demo instructions](../milestone-1-test.md) describe what is available now. The older [field and handoff board](../field-ux.svg) remains a reference for later export and review, not for screen order.
+**Visit-flow preview.** These are the current screen designs, not a device test report. Everything shown is synthetic except the Foundation branding. See the [demo phone checks](../demo-sheet-phone-test.md) for the signed Android preview. The older [field and handoff board](../field-ux.svg) remains a reference for later export and review, not for screen order.
 
 | Board | Screens |
 | --- | --- |
@@ -10,6 +10,8 @@
 | [04 · Past visits and paper](04-past-and-paper.svg) | History list, depth profile, the shared Visit Details screen in paper mode |
 | [05 · Diagnostics](05-diagnostics.svg) | Diagnostics home, foreground GPS test, Google authorization and sandbox file check |
 | [06 · Details and exceptions](06-details-and-exceptions.svg) | Secchi and calibration, exact readings table, partial finish |
+| [07 · Lake data settings](07-lake-data.svg) | Settings, local JSON file picker, preview and explicit confirmation |
+| [08 · Demo Sheet](08-demo-sheet.svg) | Explicit synthetic send and read-only sample history from the demo Sheet |
 
 ## Start here
 
@@ -17,6 +19,8 @@
 - **Past visits → lake → visit → read-only depth profile.** Sort by original sampling date, newest first. Show station, date, recorded-depth count and **Saved on this phone** or **Partial** in text. Put drafts under Resume, not in history. Each measurement gets its own horizontal scale. Depth in metres increases downward, and the table below the chart is the exact accessible alternative. Repeated depths are separate rows; when equal values overlap on a plot, mark the overlap and show both rows. Do not interpolate, bridge missing measurements or turn blanks into zero. One or no point still gets a readable view.
 - **Enter from paper → same lake/station picker → same Visit Details → same readings, review and local save.** The Home shortcut sets **From paper** mode, not an extra step. Date and time start blank on the shared form and the helper asks for the original sampling values. Hide visit GPS controls; never prompt for or attach a device fix. Keep the mode when pausing or resuming and show paper provenance on review and history. Keep who took the readings, who transcribed them (where applicable), and sampling and transcription times distinct. Preserve blanks and flag uncertain text rather than guessing. Flag a possible overlap with a saved visit for review; do not silently merge or submit.
 - **Settings & diagnostics → Diagnostics → Test GPS or Test Google connection.** Setup (default initials and station-pack import) lives here too, outside day-to-day recording. The screen label remains visible for users who need help, but no diagnostic is a prerequisite to record or review.
+
+The separate Android **demo Sheet** actions are shown in [board 08](08-demo-sheet.svg). Save never sends. Only a built-in synthetic demo visit can be sent explicitly to the exact privately configured sandbox file. Existing Sheet samples are read-only and never become a local draft. Settings’ **Lake data** import never sets or changes a Sheet destination.
 
 ## What the compact controls expand to
 
@@ -27,6 +31,12 @@
 | Water, instrument and effort | Anchored (yes/no/not recorded; keep tie-off distinct), site depth (m, display to 0.01 m where known), estimated total effort (hours), raw two-way Secchi depths plus calculated average (m), YSI post-calibration percent, barometer value and unit. Do not guess the unit or substitute calibration % for dissolved oxygen. Keep raw precision and instrument method; do not fabricate a second Secchi observation when only a paper average exists. |
 | Depth readings | Suggested and actual depth (m), temperature (°C) and dissolved oxygen (mg/L). Optional tools below the main controls allow changing the actual depth, adding a repeat, marking a reading not measured, attaching a note or correcting a saved reading. Save before advancing and never carry values into a new depth. |
 | Review and save | Show recorded, repeated and missing readings, GPS status and details with edit links. **Finish partial** saves a separate history record with a reason. **Pause** keeps a resumable draft without pretending it was completed. **Defer** creates no water-quality record. If local save fails, keep the input and show Retry. No automatic submission. |
+
+### Load lake data in Settings
+
+**Settings & diagnostics → Lake data → Choose JSON file → Review lake data → Use this pack.** Download the sampling lead's file to Files before going offline. The preview shows organization, revision, publish date, lake/station counts and names. Choosing or canceling a file never replaces the current pack. An unsupported, oversized, invalid, older or conflicting file leaves the current pack usable. A successful confirmation activates the read-only pack for new visits and keeps previous station and protocol revisions; a different organization requires the same explicit confirmation. The built-in demo remains the default before any import.
+
+The current prototype accepts only fictional test packs with simulator-only pins; see the [WLCF sample](../fixtures/test-wlcf-organization-pack.json) or [Alpine sample](../fixtures/test-branded-organization-pack.json). A station pack cannot change the app environment, Sheet, authorization, or delivery. Confirmed data and valid local branding are available offline. Invalid optional branding falls back to the text name and default colors.
 
 ### Station guidance is optional
 

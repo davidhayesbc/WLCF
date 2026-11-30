@@ -1,6 +1,6 @@
 # WLCF agent guidance
 
-Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [current SVG mockups and walkthrough](design/mockups/README.md). For the next offline milestone, the [visit navigation and depth profile proposal](design/visit-navigation.md) takes precedence over older screen order. Milestone 1 offline preview and the optional Android [Google sandbox access check](design/google-sandbox-test.md) are implemented; the sandbox auth and file-level edit-access checks passed on a Pixel, not the full visit flow or iPhone. Keep the auth checkpoint separate from visit delivery. Acceptance criteria are not evidence of verification.
+Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [current SVG mockups and walkthrough](design/mockups/README.md). For the visit-flow preview, the [visit navigation and depth profile design](design/visit-navigation.md) takes precedence over older screen order. Keep [Google diagnostics](design/google-sandbox-test.md) separate from [Android demo Sheet send and sample history](design/demo-exchange-contract.md), and both separate from production. Demo send is explicit and only eligible for made-up visits from the built-in Demo Lake. This preview needs the [phone acceptance checks](design/demo-sheet-phone-test.md); the prior Pixel test verified authorization and file-level edit access only. Acceptance criteria are not evidence of verification.
 
 **No custom backend server or login gate for capture.** Follow the [provider contract](design/storage-providers.md) and [organization-pack contract](design/organization-packs.md). Google Sheets is the first transport; drafts stay local and only explicit submissions enter the durable queue. The older SVG handoff and sign-in lanes are historical.
 
@@ -21,7 +21,7 @@ Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone
 
 ## Screen flow
 
-Use the [current boards](design/mockups/README.md) for screen order: Home → New visit / Past visits, with Resume first when available. Put Settings & diagnostics outside the main task. The table below defines field behaviour; later submit/reviewer routes are not part of the next offline milestone.
+Use the [current boards](design/mockups/README.md) for screen order: Home → New visit / Past visits, with Resume first when available. Put Settings & diagnostics outside the main task. The table below defines field behaviour; production submit/reviewer routes are out of scope; Android demo sends follow the separate demo contract.
 
 | Screen | What leads | Interaction and fallback |
 | --- | --- | --- |

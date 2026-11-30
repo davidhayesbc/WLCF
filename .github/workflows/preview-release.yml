@@ -114,10 +114,16 @@ jobs:
           if grep -Fxq 'Field details: offline' "$dir/build.txt"; then
             details_note='Includes offline visit, conditions, water and instrument fields with configurable dropdowns.'
           fi
+          transfer_note='No visit uploads.'
+          checklist='milestone-1-test.md'
+          if grep -Fxq 'Demo Sheet: explicit send and sample history' "$dir/build.txt"; then
+            transfer_note='Android can explicitly send a synthetic visit to the selected demo Sheet and read sample history. No live or automatic delivery.'
+            checklist='demo-sheet-phone-test.md'
+          fi
           cat > "$dir/notes.md" <<NOTES
-          Android preview for the WLCF phone test. Demo Lake is fictional; use made-up readings only. Capture works offline. No visit uploads or background location. $auth_note $details_note Intended for ARM64 phones such as the Pixel 10 Pro.
+          Android preview for the WLCF phone test. Demo Lake is fictional; use made-up readings only. Capture works offline. No background location. $transfer_note $auth_note $details_note Intended for ARM64 phones such as the Pixel 10 Pro.
 
-          **Install:** download \`$apk\` under Assets. [Phone test checklist](https://github.com/$GITHUB_REPOSITORY/blob/main/design/milestone-1-test.md).
+          **Install:** download \`$apk\` under Assets. [Phone test checklist](https://github.com/$GITHUB_REPOSITORY/blob/$sha/design/$checklist).
 
           Built and verified by [Android preview APK run $SOURCE_RUN_ID](https://github.com/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID) from \`$sha\`.
           App version: $version (Android versionCode: $number)

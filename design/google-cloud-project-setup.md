@@ -1,6 +1,6 @@
 # Google Cloud setup for the WLCF Sheets pilot
 
-This is a one-time setup for the person administering the app, not for each volunteer. The offline app and Milestone 1 preview do not need a Google Cloud project or a Google login. The project will register the mobile app and enable the APIs for the planned direct Sheets connection. It is not a server to deploy, and creating it does not connect the app to a workbook.
+This is a one-time setup for the person administering the app, not for each volunteer. The offline app and Milestone 1 preview do not need a Google Cloud project or a Google login. The project will register the mobile app and enable the APIs for the optional Android demo Sheets connection. It is not a server to deploy, and creating it does not connect the app to a workbook.
 
 ## Create a test project
 
@@ -17,7 +17,7 @@ Confirm the project picker shows the project that owns the app's Android OAuth c
 | --- | --- |
 | [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) | **Required before running Check sandbox Sheet access.** The app calls Drive to verify the selected workbook is a native Sheet and the selected account can edit it. |
 | [Google Picker API](https://console.cloud.google.com/apis/library/picker.googleapis.com) | Required for the sandbox workbook selection prompt. |
-| [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com) | Required for the later Sheets read/write integration. Enabling it does **not** enable the Drive API or replace it in the sandbox check. [Sheets API usage pricing](https://developers.google.com/workspace/sheets/api/limits#pricing). |
+| [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com) | Required for the optional Android demo Sheet send and sample history. Enabling it does **not** enable the Drive API or replace it in the sandbox check. [Sheets API usage pricing](https://developers.google.com/workspace/sheets/api/limits#pricing). |
 
 If the app says **Google refused the access check** after you select the native sandbox Sheet, confirm the **Drive API** shows **Manage**, then retry **Check sandbox Sheet access**. On the Build 14 phone test, enabling Drive resolved this exact 403. A 403 can have other causes; if Drive is already enabled, verify the account used in Picker can edit that workbook without changing its sharing. A successful check confirms file-level edit capability only; no cells are read or written.
 
@@ -48,6 +48,6 @@ Only the secret names change. Do not regenerate the signing key or change its al
 
 ## Register OAuth clients for the actual test builds
 
-Share the **Project ID** and whether the permanent Android preview signing key is set up with the person building the integration. Do not send the key, passwords, OAuth secrets or tokens. The Android client must match the **package name and signing certificate SHA-1 of the APK actually being tested**. The Android application ID is `ca.whistlerlakes.wlcf.fieldapp`; this is the intended production ID even during sandbox testing. The old `ca.whistlerlakes.wlcf.fieldtest` APK installs separately and its local drafts do not transfer. The package ID does not change OAuth Testing status or authorize a production workbook. Register clients for the actual Android and iOS builds, not the older identity-only draft. For the optional Android read-only checkpoint, enable Drive and Picker and follow the [Google sandbox phone test](google-sandbox-test.md). This APK does not write to Sheets.
+Share the **Project ID** and whether the permanent Android preview signing key is set up with the person building the integration. Do not send the key, passwords, OAuth secrets or tokens. The Android client must match the **package name and signing certificate SHA-1 of the APK actually being tested**. The Android application ID is `ca.whistlerlakes.wlcf.fieldapp`; this is the intended production ID even during sandbox testing. The old `ca.whistlerlakes.wlcf.fieldtest` APK installs separately and its local drafts do not transfer. The package ID does not change OAuth Testing status or authorize a production workbook. Register clients for the actual Android and iOS builds, not the older identity-only draft. For the optional Android read-only checkpoint, enable Drive and Picker and follow the [Google sandbox phone test](google-sandbox-test.md). Those diagnostics do not write to Sheets. A separate, explicit demo visit send is covered by the [demo Sheet phone test](demo-sheet-phone-test.md).
 
 Google reference: [Create and manage projects](https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects).

@@ -2,9 +2,9 @@
 
 One installable app can look familiar to different lake groups without a WLCF server or different APKs. The sampling lead owns and distributes one versioned JSON pack per organization. Volunteers import a locally downloaded pack from Files/Drive on shore; after import it works in airplane mode. The app has no pack editor. The shared folder's own access controls determine who can update the canonical file.
 
-## Draft JSON extension
+## JSON import in the demo preview
 
-See the [fictional Alpine Lakes Network pack](fixtures/test-branded-organization-pack.json). These are proposed version 2 fields, not an import feature in the existing APK.
+See the [fictional Alpine Lakes Network pack](fixtures/test-branded-organization-pack.json). In the visit-flow preview, **Settings & diagnostics → Lake data → Choose JSON file** opens the device file chooser. Review the matching organization, revision and stations, then tap **Use this pack**. Cancel or invalid input leaves the current pack in place. The app stores the validated pack locally, accepts only synthetic test packs, and keeps the built-in demo available separately. [Lake data screen mockup](mockups/07-lake-data.svg).
 
 - `organization.id`: stable lowercase identifier chosen by the pack owner. `organization.displayName`: short text label; never interpreted as markup. Group station IDs and revisions by organization so two organizations can reuse a station ID.
 - `branding`: optional in-app header logo and small organization icon, each an inline Base64 PNG with optional alternative text, plus one optional hex accent. No remote image URL, SVG, scripts, web views, fonts or stylesheets. Cap each decoded image at 32 KiB and 256 × 256 px, and reject invalid image data safely. Enforce a whole-pack size cap before parsing. For a bad or unreadable visual, show the text name and high-contrast defaults; a branding problem never blocks capture. Use the accent only as decoration where it passes contrast checks. Keep safety, warnings, tap targets and depth/units unchanged.
@@ -16,7 +16,7 @@ See the [fictional Alpine Lakes Network pack](fixtures/test-branded-organization
 
 The [storage-provider contract](storage-providers.md) describes direct Google Sheets delivery, the offline file fallback, and reviewer approval without a custom server. Brand and station packs remain unchanged when a group switches storage provider. Packs cannot nominate a workbook, grant access, change a queue route or trigger a transfer.
 
-The [WLCF-branded test pack](fixtures/test-wlcf-organization-pack.json) embeds a resized PNG of the [Foundation logo](https://whistlerlakes.ca/wp-content/uploads/2024/07/screen-shot-2024-09-02-at-11.02.36-am.png?w=1018). The logo is real; all station data in this fixture is fictional. Keep the separate [fictional Alpine fixture](fixtures/test-branded-organization-pack.json) for testing alternative branding. The Android preview uses the bundled WLCF fixture's optional `fieldOptions` to populate visit-detail dropdowns. Full version 2 pack import and rendering of the logo are not implemented.
+The [WLCF-branded test pack](fixtures/test-wlcf-organization-pack.json) embeds a resized PNG of the [Foundation logo](https://whistlerlakes.ca/wp-content/uploads/2024/07/screen-shot-2024-09-02-at-11.02.36-am.png?w=1018). The logo is real; all station data in this fixture is fictional. Keep the separate [fictional Alpine fixture](fixtures/test-branded-organization-pack.json) for testing alternative branding. Supported test packs supply the organization's in-app logo and optional `fieldOptions` used by the visit dropdowns. A bad logo falls back to the organization name without changing capture or storage routing.
 
 ### Organization-specific field choices
 
