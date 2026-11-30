@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { makeDemoPayload, parseSamples, serialDate, serialTime } from '../src/demo-exchange.ts';
+import { makeDemoPayload, parseSamples, samplesForLake, serialDate, serialTime } from '../src/demo-exchange.ts';
 import { bundledStation, newVisit, type Visit } from '../src/visits.ts';
 
 function finished(): Visit {
@@ -91,4 +91,19 @@ test('coalesces duplicate source keys but not duplicate recorded depths', () => 
   const rows = parseSamples([one, one]);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].visit.observations.length, 2);
+});
+
+test('a setup exposes only the selected lake from its workbook, never generic app or other-lake rows', () => {
+  const all = parseSamples([
+    sample(4, [['YOUR DATA'], [' synthetic lake '], ['Upper Dock']]),
+    sample(5, [['YOUR DATA'], ['Other Lake'], ['Lower Dock']]),
+    {kind:'app',payload:makeDemoPayload(finished())},
+  ]);
+  const alpha = samplesForLake(all, 'Synthetic Lake', 'lake:example:training');
+  assert.equal(alpha.length,1);
+  assert.equal(alpha[0].visit.station.lake,'Synthetic Lake');
+  assert.equal(alpha[0].visit.station.lakeSetupKey,'lake:example:training');
+  assert.equal(alpha[0].visit.station.name,'Upper Dock');
+  assert.equal(makeDemoPayload(alpha[0].visit),null);
+  assert.equal(samplesForLake(all,'Unrelated','lake:example:unrelated').length,0);
 });

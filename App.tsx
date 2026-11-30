@@ -10,10 +10,10 @@ import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { parseReading } from './src/model';
 import { loadLocalVisits, persistVisit, removeDraft, loadDelivery, pinDelivery, confirmDelivery, type Delivery, type LocalVisits } from './src/visit-storage';
 import { bundledStation, finishVisit, newVisit, newVisitId, recordObservation, sortedHistory, type Observation, type StationSnapshot, type Visit } from './src/visits';
-import { googleResult, makeDemoPayload, parseSamples, sheetStatus, type RemoteProfile } from './src/demo-exchange';
+import { googleResult, makeDemoPayload, parseSamples, samplesForLake, sheetStatus, type RemoteProfile } from './src/demo-exchange';
 import { StationPackSettings } from './src/StationPackSettings';
-import { loadStationPack } from './src/station-pack-storage';
-import type { StationPack } from './src/station-pack';
+import { loadLakeSetups, loadStationPack } from './src/station-pack-storage';
+import { stationPackKey, type StationPack } from './src/station-pack';
 import { loadDemoSheet, loadVolunteerInitials, migrate, saveDemoSheet, saveVolunteerInitials } from './src/storage';
 import { deviceLocation, type DeviceResult } from './src/device-location';
 import { distanceMetres, fixQuality, simulateFix } from './src/location-model';
@@ -147,12 +147,13 @@ const googleResults: Record<string, string> = {
   busy: 'A Google check is already running.',
 };
 
-function GoogleSandbox({ back, demoSheet, setDemoSheet }: {
-  back: () => void; demoSheet: string | null; setDemoSheet: (id: string | null) => Promise<void>;
+function GoogleSandbox({ back, demoSheet, setDemoSheet, setups }: {
+  back: () => void; demoSheet: string | null; setDemoSheet: (id: string | null) => Promise<void>; setups: StationPack[];
 }) {
   const [link, setLink] = useState('');
   const [result, setResult] = useState('');
-  const [mode, setMode] = useState<'account' | 'sheet'>('account');
+  const [mode, setMode] = useState<'account' | 'sheet' | 'lake'>('account');
+  const [checkedLake, setCheckedLake] = useState('');
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const module = googleSandbox;
@@ -177,10 +178,11 @@ function GoogleSandbox({ back, demoSheet, setDemoSheet }: {
     }
   }
 
-  async function connect(mode: 'account' | 'sheet') {
+  async function connect(mode: 'account' | 'sheet' | 'lake', target?: { id: string; key: string }) {
     if (inFlight.current || !module) return;
     setMode(mode);
-    const id = mode === 'sheet' ? (link.trim() ? sandboxFileId(link) ?? demoSheetConfigId(link) : demoSheet) : null;
+    setCheckedLake(target?.key ?? '');
+    const id = mode === 'lake' ? target?.id : mode === 'sheet' ? (link.trim() ? sandboxFileId(link) ?? demoSheetConfigId(link) : demoSheet) : null;
     if (mode === 'sheet' && !id) {
       setResult('invalid');
       return;
@@ -208,6 +210,15 @@ function GoogleSandbox({ back, demoSheet, setDemoSheet }: {
     <Text style={s.body}>Verify that Google can authorize the app. Choose your test account in Google's prompt. No Sheet link is needed.</Text>
     <Button title="Verify Google authorization" action={() => void connect('account')} disabled={busy || !module} />
     {mode === 'account' && feedback}
+    {setups.length > 0 && <View style={s.card}>
+      <Text style={s.lead}>Lake setup Sheets</Text>
+      <Text style={s.body}>Checks access to the Sheet in that lake’s file without reading or writing cells.</Text>
+      {setups.map(p => p.schemaVersion === 3 && <View key={stationPackKey(p)}>
+        <Button title={`Check ${p.lake.name} Sheet · ${p.organization.displayName}`} secondary disabled={busy || !module}
+          action={() => void connect('lake', {id:p.demoSheet, key:stationPackKey(p)})} />
+        {mode === 'lake' && checkedLake === stationPackKey(p) && feedback}
+      </View>)}
+    </View>}
     <Text style={s.body}>Use a private demo Sheet, never a live workbook. The access check does not read or write cells; sending is a separate action on a saved Demo Lake visit.</Text>
     <Text style={s.label}>Sandbox Sheet link, ID, or test JSON</Text>
     {demoSheet && <Text style={s.status}>Demo Sheet configured on this phone.</Text>}
@@ -326,15 +337,17 @@ function AppSetup({ initial, save, back }: { initial: string; save: (value: stri
 
 type Screen = 'home' | 'lake' | 'history' | 'details' | 'depth' | 'review' | 'partial' | 'saved' | 'profile' | 'lookup' | 'station' | 'settings' | 'diagnostics' | 'gps' | 'google' | 'setup' | 'packs';
 const numberKeyboard = Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric';
-const makeStations = (active: StationPack | null): StationSnapshot[] => [
+const visitLakeKey = (station: StationSnapshot) => station.lakeSetupKey ?? `legacy:${station.lake}`;
+const makeStations = (packs: StationPack[]): StationSnapshot[] => [
   { ...bundledStation, fieldOptions: organizationExample.fieldOptions },
-  ...(active?.stations ?? []).map(item => ({
-    organization: active!.organization.displayName, packId: active!.packId, packRevision: active!.revision,
+  ...packs.flatMap(active => active.stations.map(item => ({
+    organization: active.organization.displayName, packId: active.packId, packRevision: active.revision,
     id: item.id, revision: item.revision, lake: item.lake, name: item.name, timeZone: item.timeZone,
     accessMode: item.accessMode, siteInstructions: item.siteInstructions, buoyStatus: item.buoyStatus,
     protocolId: item.protocol.id, protocolRevision: item.protocol.revision, depths: [...item.protocol.suggestedDepthsM],
-    fieldOptions: active!.fieldOptions, bundledDemo: false,
-  })),
+    fieldOptions: active.fieldOptions, bundledDemo: false,
+    ...(active.schemaVersion === 3 ? {lakeSetupKey: stationPackKey(active)} : {}),
+  }))),
 ];
 
 function RemoteChart({ rows }: { rows: Observation[] }) {
@@ -442,16 +455,18 @@ function SendDemo({ visit, db, file, openSettings }: { visit: Visit; db: SQLiteD
   </View>;
 }
 
-function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packError }: {
-  db: SQLiteDatabase; local: LocalVisits; initialInitials: string; initialDemoSheet: string | null; initialPack: StationPack | null; packError: boolean;
+function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initialSetups, packError }: {
+  db: SQLiteDatabase; local: LocalVisits; initialInitials: string; initialDemoSheet: string | null; initialPack: StationPack | null; initialSetups: StationPack[]; packError: boolean;
 }) {
   const [demoSheet, setDemoSheet] = useState(initialDemoSheet);
   const [initials, setInitials] = useState(initialInitials);
   const [activePack, setActivePack] = useState(initialPack);
+  const [setups, setSetups] = useState(initialSetups);
   const [packWarning,setPackWarning] = useState(packError);
   const [draft, setDraft] = useState<Visit | null>(local.draft);
   const [history,setHistory] = useState(local.history);
   const [samples,setSamples] = useState<RemoteProfile[]>([]);
+  const [lakeSamples,setLakeSamples] = useState<Record<string, RemoteProfile[]>>({});
   const [sampleFeedback,setSampleFeedback] = useState('');
   const [sampleBusy,setSampleBusy] = useState(false);
   const sampleGate = useRef(false);
@@ -473,7 +488,9 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
   const [save,setSave] = useState<'idle'|'saving'|'saved'|'failed'>(draft?'saved':'idle');
   const [warning,setWarning] = useState('');
   const [toolsOpen,setToolsOpen] = useState(false);
-  const stations = makeStations(activePack);
+  const stations = makeStations([...setups, ...(activePack && activePack.schemaVersion !== 3 ? [activePack] : [])]);
+  const lakeSetup = setups.find(p => stationPackKey(p) === lake);
+  const lakeName = lakeSetup?.schemaVersion === 3 ? lakeSetup.lake.name : lake.slice('legacy:'.length);
 
   function setCurrent(v: Visit | null) { current.current=v;setDraft(v); }
   function persist(v: Visit) {
@@ -501,7 +518,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
   }
   function pause() { nav({},'home'); }
   function begin(next: 'field'|'paper'|'history') {
-    setMode(next);setLake('');setChoice(null);setScreen('lake');
+    setMode(next);setLake('');setChoice(null);setSampleFeedback('');setScreen('lake');
   }
   function makeVisit() {
     if (!choice || current.current || mode === 'history') return;
@@ -535,15 +552,18 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
     catch {setWarning('Could not defer. The draft was kept.');}
     finally {transition.current=false;setBusy(false);}
   }
-  async function getSamples() {
-    if(!demoSheet || !googleSandbox || sampleGate.current)return;
+  async function getSamples(setup?: StationPack) {
+    const target = setup?.schemaVersion === 3 ? setup.demoSheet : demoSheet;
+    if(!target || !googleSandbox || sampleGate.current)return;
     sampleGate.current=true;setSampleBusy(true);setSampleFeedback('');
     try {
-      const r=googleResult(await googleSandbox.readDemo(demoSheet));
+      const r=googleResult(await googleSandbox.readDemo(target));
       if(r.status==='loaded'){
         const parsed=parseSamples(r.samples);
-        setSamples(parsed);
-        setSampleFeedback(parsed.length ? `${parsed.length} read-only sample visits loaded${r.limited?' (recent eligible tabs only)':''}.` : 'No matching sample visits were found in the bounded demo Sheet ranges.');
+        const visible = setup?.schemaVersion === 3 ? samplesForLake(parsed, setup.lake.name, stationPackKey(setup)) : parsed;
+        if(setup?.schemaVersion === 3) setLakeSamples(prev=>({...prev,[stationPackKey(setup)]:visible}));
+        else setSamples(visible);
+        setSampleFeedback(visible.length ? `${visible.length} read-only sample visits loaded${r.limited?' (recent eligible tabs only)':''}.` : 'No matching sample visits were found in the demo Sheet.');
       } else setSampleFeedback(sheetStatus[r.status]??authorizationDiagnostic(r.status)??'Could not load samples.');
     } catch {setSampleFeedback('Could not load samples. Local visits are unchanged.');}
     finally {sampleGate.current=false;setSampleBusy(false);}
@@ -556,7 +576,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
     if(screen==='gps'){setScreen('diagnostics');return;}
     if(screen==='google'){setScreen(googleReturn);return;}
     if(screen==='profile' && profile?.remote){setScreen('history');return;}
-    if(screen==='history'){setScreen('lake');return;}
+    if(screen==='history'){setSampleFeedback('');setScreen('lake');return;}
     if(['diagnostics','setup','packs'].includes(screen)){setScreen('settings');return;}
     setScreen('home');
   };
@@ -584,7 +604,14 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
     <Button title="Diagnostics" action={()=>setScreen('diagnostics')} secondary />
     <Button title="Back to Home" action={()=>setScreen('home')} secondary />
   </Frame>;
-  if(screen==='packs')return <SafeAreaView style={s.safe}><StationPackSettings db={db} activePack={activePack} onChanged={pack=>{setActivePack(pack);setPackWarning(false);}} onBack={()=>setScreen('settings')} /></SafeAreaView>;
+  if(screen==='packs')return <SafeAreaView style={s.safe}><StationPackSettings db={db} activePack={activePack} setups={setups} onChanged={pack=>{
+    setActivePack(pack);setPackWarning(false);
+    if(pack.schemaVersion === 3){
+      const key = stationPackKey(pack);
+      setSetups(prev=>[...prev.filter(p=>stationPackKey(p)!==key),pack].sort((a,b)=>stationPackKey(a).localeCompare(stationPackKey(b))));
+      setLakeSamples(prev=>({...prev,[key]:[]}));
+    }
+  }} onBack={()=>setScreen('settings')} /></SafeAreaView>;
   if(screen==='setup')return <AppSetup initial={initials} back={()=>setScreen('settings')} save={async value=>{await saveVolunteerInitials(db,value);setInitials(value);}} />;
   if(screen==='diagnostics')return <Frame>
     <Text accessibilityRole="header" style={s.title}>Diagnostics</Text>
@@ -594,7 +621,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
     <Button title="Back to Settings" action={()=>setScreen('settings')} secondary />
   </Frame>;
   if(screen==='gps')return <GpsCheck back={()=>setScreen('diagnostics')} />;
-  if(screen==='google')return <GoogleSandbox back={()=>setScreen(googleReturn)} demoSheet={demoSheet} setDemoSheet={async id=>{
+  if(screen==='google')return <GoogleSandbox back={()=>setScreen(googleReturn)} demoSheet={demoSheet} setups={setups} setDemoSheet={async id=>{
     await saveDemoSheet(db,id);setDemoSheet(id);setSamples([]);setSampleFeedback('');
   }} />;
 
@@ -605,7 +632,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
       <Text style={s.label}>{activePack?.organization.displayName ?? 'Whistler Lakes Conservation Foundation'}</Text>
       <Text accessibilityRole="header" style={s.title}>Lake visits</Text>
       <Text style={s.body}>Ready to work offline</Text>
-      {packWarning && <Text style={s.warning}>The imported pack could not be loaded. The built-in demo is available; check Settings.</Text>}
+      {packWarning && <Text style={s.warning}>Some imported lake data could not be loaded. The built-in demo is available; check Settings.</Text>}
       {draft && <View style={s.card}>
         <Text style={s.lead}>Visit in progress</Text>
         <Text style={s.body}>{draft.station.lake} · {draft.details.date||'Date not entered'}</Text>
@@ -620,15 +647,18 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
     </Frame>;
   }
   if(screen==='lake'){
-    const names = Array.from(new Set(mode==='history'?[...stations.map(s=>s.lake), ...history.map(v=>v.station.lake), ...samples.map(s=>s.visit.station.lake)]:stations.map(s=>s.lake)));
-    const options=stations.filter(s=>s.lake===lake);
+    const sources = mode === 'history' ? [...samples.map(s=>s.visit.station), ...history.map(v=>v.station), ...stations] : stations;
+    const lakes = Array.from(new Map(sources.map(st=>[visitLakeKey(st), st])).entries());
+    const options=stations.filter(st=>visitLakeKey(st)===lake);
     return <Frame>
       <Text accessibilityRole="header" style={s.title}>Choose a lake</Text>
       <Text style={s.body}>{mode==='paper'?'From paper':mode==='history'?'Past visits':'New visit'} · Available offline</Text>
-      {names.map(name=><Button key={name} title={name} secondary={name!==lake} disabled={busy||sampleBusy} action={()=>{
-        setLake(name);
-        if(mode==='history')setScreen('history');
-        else {const possible=stations.filter(s=>s.lake===name);setChoice(possible.length===1?possible[0]:null);}
+      {lakes.map(([key,st])=><Button key={key}
+        title={lakes.filter(([,item])=>item.lake===st.lake).length>1 ? `${st.lake} · ${st.lakeSetupKey ? st.organization : 'Earlier setup or demo'}` : st.lake}
+        secondary={key!==lake} disabled={busy||sampleBusy} action={()=>{
+        setLake(key);
+        if(mode==='history'){setSampleFeedback('');setScreen('history');}
+        else {const possible=stations.filter(item=>visitLakeKey(item)===key);setChoice(possible.length===1?possible[0]:null);}
       }} />)}
       {mode!=='history' && options.length>1 && <View style={s.card}><Text style={s.lead}>Choose a station</Text>
         {options.map(st=><Button key={st.packId+st.id} title={st.name} secondary={!choice || choice.id!==st.id || choice.packId!==st.packId} action={()=>setChoice(st)} disabled={busy} />)}
@@ -641,7 +671,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
       </>}
       {mode==='history' && <>
         {googleSandbox && (demoSheet
-          ? <Button title={sampleBusy?'Loading samples…':'Load samples from demo Sheet'} action={()=>void getSamples()} secondary disabled={sampleBusy} />
+          ? <Button title={sampleBusy?'Loading samples…':(setups.length ? 'Load standalone demo Sheet samples' : 'Load samples from demo Sheet')} action={()=>void getSamples()} secondary disabled={sampleBusy} />
           : <Button title="Set up demo Sheet samples" action={()=>openGoogle('lake')} secondary />)}
         <Text accessibilityLiveRegion="polite" style={s.body}>{sampleFeedback}</Text>
       </>}
@@ -649,17 +679,19 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
     </Frame>;
   }
   if(screen==='history'){
-    const localRows=sortedHistory(history.filter(v=>v.station.lake===lake));
-    const remoteRows=sortedHistory(samples.map(a=>a.visit).filter(v=>v.station.lake===lake));
+    const localRows=sortedHistory(history.filter(v=>visitLakeKey(v.station)===lake));
+    const remoteRows=sortedHistory((lakeSetup ? lakeSamples[lake] ?? [] : samples).map(a=>a.visit).filter(v=>visitLakeKey(v.station)===lake));
     return <Frame>
-      <Text accessibilityRole="header" style={s.title}>Past visits</Text><Text style={s.lead}>{lake}</Text>
+      <Text accessibilityRole="header" style={s.title}>Past visits</Text><Text style={s.lead}>{lakeName}</Text>
+      {lakeSetup && googleSandbox && <><Button title={sampleBusy?'Loading samples…':'Load samples from this lake’s Sheet'} secondary disabled={sampleBusy} action={()=>void getSamples(lakeSetup)} />
+        <Text accessibilityLiveRegion="polite" style={s.body}>{sampleFeedback}</Text></>}
       <Text style={s.label}>Saved on this phone</Text>
       {!localRows.length && <Text style={s.body}>No visits saved for this lake yet.</Text>}
       {localRows.map(v=><Button key={v.id} title={`${v.details.date||'Date not recorded'} · ${v.station.name}${v.status==='partial'?' · Partial':''}${v.source==='paper'?' · From paper':''}`} secondary action={()=>showLocal(v)} />)}
       {!!remoteRows.length && <><Text style={s.label}>Samples from demo Sheet</Text>
         {remoteRows.map(v=><Button key={v.id} title={`${v.details.date||'Date not recorded'} · ${v.station.name} · Sample`} secondary action={()=>showRemote(v)} />)}
       </>}
-      <Button title="Back to lake list" action={()=>setScreen('lake')} secondary />
+      <Button title="Back to lake list" action={()=>{setSampleFeedback('');setScreen('lake');}} secondary disabled={sampleBusy} />
     </Frame>;
   }
   if(screen==='saved'&&profile)return <Frame>
@@ -683,7 +715,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
         {!!v.reason&&<Text style={s.body}>Partial reason: {v.reason}</Text>}
       </View>}
       {!profile.remote && <SendDemo key={v.id} visit={v} db={db} file={demoSheet} openSettings={()=>openGoogle('profile')} />}
-      <Button title="Back to past visits" secondary action={()=>{setLake(v.station.lake);setMode('history');setScreen('history');}} />
+      <Button title="Back to past visits" secondary action={()=>{setLake(visitLakeKey(v.station));setSampleFeedback('');setMode('history');setScreen('history');}} />
       <Button title="Return home" secondary action={()=>setScreen('home')} />
     </Frame>;
   }
@@ -784,7 +816,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, packE
 
 function Bootstrap() {
   const [attempt, setAttempt] = useState(0);
-  const [data, setData] = useState<{ db: SQLiteDatabase; local: LocalVisits; initials: string; demoSheet: string | null; pack: StationPack | null; packError: boolean } | 'failed' | null>(null);
+  const [data, setData] = useState<{ db: SQLiteDatabase; local: LocalVisits; initials: string; demoSheet: string | null; pack: StationPack | null; setups: StationPack[]; packError: boolean } | 'failed' | null>(null);
   useEffect(() => {
     let active = true;
     let db: SQLiteDatabase | undefined;
@@ -795,10 +827,12 @@ function Bootstrap() {
         const local = await loadLocalVisits(db);
         let pack: StationPack | null = null;
         let packError = false;
+        let setups: StationPack[] = [];
+        try { setups = await loadLakeSetups(db); } catch { packError = true; }
         try { pack = await loadStationPack(db); } catch { packError = true; }
         const initials = await loadVolunteerInitials(db);
         const demoSheet = await loadDemoSheet(db);
-        if (active) setData({ db, local, initials, demoSheet, pack, packError });
+        if (active) setData({ db, local, initials, demoSheet, pack, setups, packError });
         else await db.closeAsync();
       } catch {
         if (db) await db.closeAsync().catch(() => {});
@@ -816,7 +850,7 @@ function Bootstrap() {
   if (!data) return <Frame><Image accessible={false} style={s.logo} resizeMode="contain"
     source={{uri:`data:image/png;base64,${organizationExample.branding.logo.base64}`}} /><Text style={s.label}>Whistler Lakes Conservation Foundation</Text>
     <ActivityIndicator color={TEAL} /><Text style={s.body}>Opening local storage…</Text></Frame>;
-  return <Demo db={data.db} local={data.local} initialInitials={data.initials} initialDemoSheet={data.demoSheet} initialPack={data.pack} packError={data.packError} />;
+  return <Demo db={data.db} local={data.local} initialInitials={data.initials} initialDemoSheet={data.demoSheet} initialPack={data.pack} initialSetups={data.setups} packError={data.packError} />;
 }
 
 export default function App() {

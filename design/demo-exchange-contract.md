@@ -1,6 +1,6 @@
 # Demo Sheet exchange contract
 
-This Android demo is not the production workbook writer. iOS and Android can record, resume, save, and read local visits offline. Only Android uses the optional Google authorization, sandbox history, and send features. Nothing uploads from on-water controls, a draft, or Diagnostics. Settings can import explicitly synthetic lake packs; only finished **built-in Demo Dock** visits can be sent. Read-only samples can never be sent back. Use a private native demo workbook and made-up data.
+This Android demo is not the production workbook writer. iOS and Android can record, resume, save, and read local visits offline. Only Android uses the optional Google authorization, sandbox history, and send features. Nothing uploads from on-water controls, a draft, or Diagnostics. Settings can import explicitly synthetic lake packs; only finished **built-in Demo Dock** visits can be sent. Version-3 lake setups include their own Sheet for a separate read-only history and access check; neither can affect the built-in Demo Lake send destination. Read-only samples can never be sent back. Use a private native demo workbook and made-up data.
 
 ## Write and receipt
 

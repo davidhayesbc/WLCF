@@ -5,20 +5,21 @@ import { fetchStationPackText, MAX_STATION_PACK_URL, type UrlImportError } from 
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { compareStationPack, MAX_STATION_PACK_BYTES, parseStationPack, type StationPack, type StationPackErrorCode } from './station-pack.ts';
-import { installStationPack, loadStationPack } from './station-pack-storage.ts';
+import { compareStationPack, MAX_STATION_PACK_BYTES, parseStationPack, stationPackKey, type StationPack, type StationPackErrorCode } from './station-pack.ts';
+import { installStationPack, loadLakeSetups, loadStationPack } from './station-pack-storage.ts';
 
-type Props = { db: SQLiteDatabase; activePack: StationPack | null; onChanged: (pack: StationPack | null) => void; onBack: () => void };
+type Props = { db: SQLiteDatabase; activePack: StationPack | null; setups: StationPack[]; onChanged: (pack: StationPack) => void; onBack: () => void };
 type Preview = { pack: StationPack; brandingFallback: boolean; previous: StationPack | null };
 const parseMessage: Record<StationPackErrorCode, string> = {
   'too-large': 'This file is too large. Choose a lake JSON file under 192 KiB.',
   'invalid-json': 'This file could not be read as lake JSON. Ask your lead for the test pack.',
   'unsupported': 'This version of the lake file is not supported.',
   'not-test': 'This demo accepts only test packs with fictional stations.',
-  'unexpected-fields': 'This file contains unsupported settings. Use the lake test pack, not a Sheets configuration.',
+  'unexpected-fields': 'This file contains unsupported settings. Use a lake setup file from your sampling lead.',
   'invalid-pack': 'This file is missing valid lake pack details.',
   'invalid-station': 'A station is missing valid test directions, a simulator pin or a sampling protocol.',
   'duplicate-station': 'This file contains a duplicate station ID.',
+  'invalid-sheet': 'This lake setup needs a Google Sheets link or workbook ID.',
 };
 const urlMessage: Record<UrlImportError, string> = {
   'invalid-url':'Paste a valid HTTPS link to a lake JSON file.',
@@ -37,7 +38,7 @@ function Button({label, onPress, disabled, secondary = false}: {
     <Text style={[styles.buttonLabel, secondary && styles.secondaryLabel]}>{label}</Text>
   </Pressable>;
 }
-export function StationPackSettings({db, activePack, onChanged, onBack}: Props) {
+export function StationPackSettings({db, activePack, setups, onChanged, onBack}: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -59,7 +60,10 @@ export function StationPackSettings({db, activePack, onChanged, onBack}: Props) 
     // Re-read current state before preview; a confirmation never silently replaces this revision.
     const previous = await loadStationPack(db);
     if (!isCurrent()) return false;
-    const change = compareStationPack(parsed.pack, previous);
+    const persisted = parsed.pack.schemaVersion === 3
+      ? (await loadLakeSetups(db)).find(p => stationPackKey(p) === stationPackKey(parsed.pack)) ?? null : previous;
+    if (!isCurrent()) return false;
+    const change = compareStationPack(parsed.pack, persisted);
     if (change === 'older') { setMessage('This pack is older than the one already loaded.'); return false; }
     if (change === 'conflict') { setMessage('This pack conflicts with the one already loaded. Ask your lead for a new revision.'); return false; }
     if (change === 'unchanged') { setMessage('This revision is already loaded. Nothing changed.'); return false; }
@@ -154,19 +158,21 @@ export function StationPackSettings({db, activePack, onChanged, onBack}: Props) 
     <Text accessibilityRole="header" style={styles.heading}>{preview ? 'Review lake data' : 'Lake data'}</Text>
     <Text style={styles.body}>{preview ?
       'Check this is the test pack you meant to load. Nothing changes until you tap Use this pack.' :
-      'Load a JSON file or link from your sampling lead. Once loaded, lake data works without internet.'}</Text>
+      'Import one JSON per lake. Each lake stays available offline; loading another lake does not remove it.'}</Text>
     <View style={styles.card}>
       {logo && !imageFailed && <Image accessibilityIgnoresInvertColors accessible accessibilityLabel={logo.alt ?? 'Organization logo'}
         style={styles.logo} resizeMode="contain" onError={() => setImageFailed(true)}
         source={{uri: 'data:image/png;base64,' + logo.base64}} />}
-      <Text accessibilityRole="header" style={styles.cardTitle}>{pack?.organization.displayName ?? 'Built-in Demo Lake'}</Text>
+      <Text accessibilityRole="header" style={styles.cardTitle}>{pack?.schemaVersion === 3 ? pack.lake.name : pack?.organization.displayName ?? 'Built-in Demo Lake'}</Text>
+      {pack?.schemaVersion === 3 && <Text style={styles.body}>{pack.organization.displayName} · Demo Sheet included</Text>}
       <Text style={styles.body}>{pack ?
         `Revision ${pack.revision} · Published ${pack.publishedAt.slice(0, 10)}` :
         'No imported pack · Ready offline'}</Text>
       <Text style={styles.body}>{pack ? `${count} ${count === 1 ? 'lake' : 'lakes'} · ${pack.stations.length} ${pack.stations.length === 1 ? 'station' : 'stations'}` : '1 lake · 1 station'}</Text>
     </View>
     {preview && <>
-      {preview.previous && preview.previous.organization.id !== preview.pack.organization.id &&
+      {preview.pack.schemaVersion === 3 && <Text style={styles.body}>This saves the lake and its demo Sheet on this phone. The app won’t open Google or send anything during import.</Text>}
+      {preview.pack.schemaVersion !== 3 && preview.previous && preview.previous.organization.id !== preview.pack.organization.id &&
         <Text style={styles.body}>This changes which organization is active. Existing visits and their station revisions are kept.</Text>}
       {preview.brandingFallback && <Text style={styles.body}>Some branding could not be used. Lake data was still checked.</Text>}
       <Text style={styles.body}>Fictional stations only. Do not use these pins for navigation.</Text>
@@ -188,6 +194,10 @@ export function StationPackSettings({db, activePack, onChanged, onBack}: Props) 
         <Text style={styles.body}>{s.lake} · {s.accessMode} · station revision {s.revision}</Text>
       </View>)}
     </> : <>
+      {setups.length > 0 && <View style={styles.card}>
+        <Text accessibilityRole="header" style={styles.cardTitle}>Lake setups on this phone</Text>
+        {setups.map(p => p.schemaVersion === 3 && <Text style={styles.body} key={stationPackKey(p)}>{p.lake.name} · {p.organization.displayName} · Revision {p.revision}</Text>)}
+      </View>}
       {!showUrl ? <>
         <Button label="Choose JSON file" onPress={() => void choose()} disabled={busy} />
         <Button label="Import from URL" onPress={() => { setMessage(''); setShowUrl(true); }} disabled={busy} secondary />

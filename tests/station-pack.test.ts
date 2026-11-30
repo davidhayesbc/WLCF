@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { compareStationPack, encodeStationPack, fitsStationPackBudget, MAX_STATION_PACK_BYTES, parseStationPack } from '../src/station-pack.ts';
-import { installStationPack, loadStationPack } from '../src/station-pack-storage.ts';
+import { compareStationPack, encodeStationPack, fitsStationPackBudget, MAX_STATION_PACK_BYTES, parseStationPack, stationPackKey } from '../src/station-pack.ts';
+import { installStationPack, loadLakeSetups, loadStationPack } from '../src/station-pack-storage.ts';
 
 const legacy = readFileSync(new URL('../fixtures/test-station-pack.json', import.meta.url), 'utf8');
 const alpine = readFileSync(new URL('../design/fixtures/test-branded-organization-pack.json', import.meta.url), 'utf8');
@@ -35,7 +35,7 @@ test('rejects oversized UTF-8 before parsing, permits a BOM, and isolates malfor
   rejected(' '.repeat(MAX_STATION_PACK_BYTES + 1), 'too-large');
   assert.equal(parse('\ufeff' + legacy).pack.revision, 1);
   rejected('{', 'invalid-json');
-  rejected(JSON.stringify({ schemaVersion: 3 }), 'unsupported');
+  rejected(JSON.stringify({ schemaVersion: 4 }), 'unsupported');
 });
 test('rejects production, non-test station identity, unsafe pin, and storage settings', () => {
   rejected(change(wlcf, x => { x.environment = 'production'; }), 'not-test');
@@ -118,5 +118,43 @@ test('selection write failure rolls back the new revision and does not overwrite
     await assert.rejects(installStationPack(db, second, first));
     assert.deepEqual(await loadStationPack(db), first);
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM station_pack_revisions').get()?.n, 1);
+  } finally { sqlite.close(); }
+});
+
+const setup = readFileSync(new URL('../fixtures/test-single-lake-setup.json', import.meta.url), 'utf8');
+test('one setup owns exactly one lake, its entire station list and a normalized demo workbook', () => {
+  const a = parse(change(setup, x => { x.demoSheet = 'https://docs.google.com/spreadsheets/d/synthetic_demo_0123/edit?gid=12#gid=12'; })).pack;
+  assert(a.schemaVersion === 3);
+  assert.equal(a.demoSheet, 'synthetic_demo_0123');
+  assert.equal(a.stations[0].lake, a.lake.name);
+  assert(!('lake' in JSON.parse(encodeStationPack(a)).stations[0]));
+  assert.deepEqual(parse(encodeStationPack(a)).pack, a);
+  for (const bad of [undefined, [], 'https://evil.example/synthetic_demo_0123', 'https://docs.google.com@evil.example/spreadsheets/d/synthetic_demo_0123', 'https://drive.google.com/file/d/synthetic_demo_0123'])
+    rejected(change(setup, x => { x.demoSheet = bad; }), 'invalid-sheet');
+  rejected(change(setup, x => { x.stations[0].lake = 'A different lake'; }), 'invalid-station');
+  rejected(change(setup, x => { x.lake.folder = 'some-folder'; }), 'invalid-pack');
+  rejected(change(setup, x => { x.credential = 'test'; }), 'unexpected-fields');
+});
+test('one organization can install multiple lakes and update one without replacing or rerouting another', async () => {
+  const { sqlite, db } = database();
+  try {
+    const old = parse(wlcf).pack;
+    const a = parse(setup).pack;
+    const b = parse(change(setup, x => { x.lake.id = 'second-lake'; x.lake.name = 'Second Lake'; x.demoSheet = 'another_synthetic_file'; })).pack;
+    const a2 = parse(change(setup, x => { x.revision++; x.lake.name = 'Renamed Training Lake'; x.demoSheet = 'revised_synthetic_file'; })).pack;
+    assert.equal(a.organization.id,b.organization.id);
+    assert.notEqual(stationPackKey(a),stationPackKey(b));
+    assert.equal(await installStationPack(db,old,null),'imported');
+    assert.deepEqual(await loadLakeSetups(db),[]);
+    assert.equal(await installStationPack(db,a,old),'imported');
+    assert.equal(await installStationPack(db,b,a),'imported');
+    assert.equal(await installStationPack(db,a2,a),'stale-preview');
+    assert.equal(await installStationPack(db,a2,b),'imported');
+    assert.deepEqual(await loadLakeSetups(db),[b,a2]);
+    assert.equal(await installStationPack(db,a,a2),'older');
+    const changedDestination = parse(change(setup, x => { x.revision++; x.lake.name = 'Renamed Training Lake'; x.demoSheet = 'other_synthetic_file'; })).pack;
+    assert.equal(await installStationPack(db,changedDestination,a2),'conflict');
+    assert.deepEqual(await loadLakeSetups(db),[b,a2]);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM station_pack_revisions').get()?.n,4);
   } finally { sqlite.close(); }
 });

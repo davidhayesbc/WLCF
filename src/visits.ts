@@ -6,7 +6,7 @@ export type StationSnapshot = {
   id: string; revision: number; lake: string; name: string; timeZone: string;
   accessMode: string; siteInstructions: string; buoyStatus: string;
   protocolId: string; protocolRevision: number; depths: number[];
-  fieldOptions?: unknown; bundledDemo: boolean;
+  fieldOptions?: unknown; lakeSetupKey?: string; bundledDemo: boolean;
 };
 export type Observation = { depth: string; temperature: string; oxygen: string; recorded: boolean };
 export type Visit = {

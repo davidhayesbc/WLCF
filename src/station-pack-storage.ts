@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { compareStationPack, encodeStationPack, parseStationPack, type StationPack } from './station-pack.ts';
+import { compareStationPack, encodeStationPack, parseStationPack, stationPackKey, type StationPack } from './station-pack.ts';
 
 type StationPackRow = { payload: string };
 type PackTable = Pick<SQLiteDatabase, 'getFirstAsync' | 'getAllAsync' | 'execAsync'>;
@@ -38,6 +38,20 @@ export async function loadStationPack(db: SQLiteDatabase): Promise<StationPack |
   return active(db);
 }
 
+/** The newest revision of every separately imported lake; legacy packs retain a separate selected slot. */
+export async function loadLakeSetups(db: SQLiteDatabase): Promise<StationPack[]> {
+  await init(db);
+  const rows = await db.getAllAsync<StationPackRow>(`
+    SELECT r.payload FROM station_pack_revisions r
+    JOIN (SELECT organization_id, MAX(revision) AS revision FROM station_pack_revisions
+      WHERE organization_id LIKE 'lake:%' GROUP BY organization_id) latest
+      ON r.organization_id = latest.organization_id AND r.revision = latest.revision
+    ORDER BY r.organization_id
+  `);
+  return rows.map(decode);
+}
+const keyOf = (p: StationPack | null) => p ? stationPackKey(p) : null;
+
 type SavePackOutcome = 'imported' | 'selected' | 'unchanged' | 'older' | 'conflict' | 'stale-preview' | 'storage-limit';
 export async function installStationPack(
   db: SQLiteDatabase, candidate: StationPack, previewedActive: StationPack | null,
@@ -50,12 +64,12 @@ export async function installStationPack(
   await init(db);
   await db.withExclusiveTransactionAsync(async tx => {
     const current = await active(tx);
-    if (current?.organization.id !== previewedActive?.organization.id || current?.revision !== previewedActive?.revision) {
+    if (keyOf(current) !== keyOf(previewedActive) || current?.revision !== previewedActive?.revision) {
       outcome = 'stale-preview'; return;
     }
     const tracked = await tx.getAllAsync<StationPackRow>(
       'SELECT payload FROM station_pack_revisions WHERE organization_id = ? ORDER BY revision DESC LIMIT 128',
-      candidate.organization.id,
+      stationPackKey(candidate),
     );
     const history = tracked.map(decode);
     const previous = history[0] ?? null;
@@ -70,13 +84,13 @@ export async function installStationPack(
       const count = await tx.getFirstAsync<{ count: number }>('SELECT COUNT(*) AS count FROM station_pack_revisions');
       if (!count || count.count >= 128) { outcome = 'storage-limit'; return; }
       await tx.runAsync('INSERT INTO station_pack_revisions (organization_id, revision, payload) VALUES (?, ?, ?)',
-        candidate.organization.id, candidate.revision, encodeStationPack(candidate));
-    } else if (current?.organization.id === candidate.organization.id && current.revision === candidate.revision) {
+        stationPackKey(candidate), candidate.revision, encodeStationPack(candidate));
+    } else if (current && stationPackKey(current) === stationPackKey(candidate) && current.revision === candidate.revision) {
       outcome = 'unchanged'; return;
     }
     await tx.runAsync(`INSERT INTO station_pack_selection (id, organization_id, revision) VALUES (1, ?, ?)
       ON CONFLICT(id) DO UPDATE SET organization_id = excluded.organization_id, revision = excluded.revision`,
-      candidate.organization.id, candidate.revision);
+      stationPackKey(candidate), candidate.revision);
     outcome = change === 'install' ? 'imported' : 'selected';
   });
   return outcome;

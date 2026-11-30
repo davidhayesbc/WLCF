@@ -34,9 +34,9 @@ The separate Android **demo Sheet** actions are shown in [board 08](08-demo-shee
 
 ### Load lake data in Settings
 
-**Settings & diagnostics → Lake data → Choose JSON file → Review lake data → Use this pack.** Download the sampling lead's file to Files before going offline. The preview shows organization, revision, publish date, lake/station counts and names. Choosing or canceling a file never replaces the current pack. An unsupported, oversized, invalid, older or conflicting file leaves the current pack usable. A successful confirmation activates the read-only pack for new visits and keeps previous station and protocol revisions; a different organization requires the same explicit confirmation. The built-in demo remains the default before any import.
+**Settings & diagnostics → Lake data → Choose JSON file → Review lake data → Use this pack.** The settings board shows the import interaction. Version 3 adds confirmation of the lake and its bundled demo Sheet and lists all installed lake setups; each JSON sets up one lake and its stations. Different lakes stay available together. Failed or cancelled imports preserve installed data. The built-in demo remains available.
 
-The current prototype accepts only fictional test packs with simulator-only pins; see the [WLCF sample](../fixtures/test-wlcf-organization-pack.json) or [Alpine sample](../fixtures/test-branded-organization-pack.json). A station pack cannot change the app environment, Sheet, authorization, or delivery. Confirmed data and valid local branding are available offline. Invalid optional branding falls back to the text name and default colors.
+The prototype requires test files with simulator-only pins. For the current file shape see the [single-lake example](../../fixtures/test-single-lake-setup.json) and [contract](../organization-packs.md). **Past visits → [lake] → Load samples from this lake’s Sheet** is read-only. Google diagnostics can check the same Sheet separately. A test lake file does not change the built-in Demo Lake send destination or permit writes.
 
 ### Station guidance is optional
 

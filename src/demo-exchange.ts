@@ -92,6 +92,13 @@ export function parseSamples(input: unknown): RemoteProfile[] {
   return Array.from(new Map(profiles.map(p => [p.key, p])).values());
 }
 
+/** Per-lake workbooks expose matching legacy observations only, never generic Demo Lake app rows. */
+export function samplesForLake(profiles: RemoteProfile[], name: string, setupKey: string): RemoteProfile[] {
+  const compare = (text: string) => text.normalize('NFC').trim().toLowerCase();
+  return profiles.filter(p => p.key.startsWith('sample-legacy-') && compare(p.visit.station.lake) === compare(name))
+    .map(p => ({...p, visit: {...p.visit, station: {...p.visit.station, lake: name, lakeSetupKey: setupKey}}}));
+}
+
 function sampleObservations(rows: unknown[]): Observation[] {
   return rows.flatMap(r => {
     if (!Array.isArray(r)) return [];
