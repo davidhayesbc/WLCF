@@ -1,5 +1,7 @@
-import { useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { fetch as expoFetch } from 'expo/fetch';
+import { fetchStationPackText, MAX_STATION_PACK_URL, type UrlImportError } from './station-pack-url.ts';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -18,6 +20,14 @@ const parseMessage: Record<StationPackErrorCode, string> = {
   'invalid-station': 'A station is missing valid test directions, a simulator pin or a sampling protocol.',
   'duplicate-station': 'This file contains a duplicate station ID.',
 };
+const urlMessage: Record<UrlImportError, string> = {
+  'invalid-url':'Paste a valid HTTPS link to a lake JSON file.',
+  'unavailable':'Could not open this link. Check your connection and use a direct link that opens without signing in.',
+  'not-json':'This link did not return a JSON file. Use the direct file link, not a sign-in page.',
+  'too-large':parseMessage['too-large'],
+  'timeout':'The file took too long to download. Check your connection and try again.',
+  'cancelled':'Download cancelled. Existing lake data is unchanged.',
+};
 function Button({label, onPress, disabled, secondary = false}: {
   label: string; onPress: () => void; disabled?: boolean; secondary?: boolean;
 }) {
@@ -34,6 +44,49 @@ export function StationPackSettings({db, activePack, onChanged, onBack}: Props) 
   const [imageFailed, setImageFailed] = useState(false);
   const [showStations, setShowStations] = useState(false);
   const inFlight = useRef(false);
+  const request = useRef<AbortController | null>(null);
+  const [showUrl, setShowUrl] = useState(false);
+  const [url, setUrl] = useState('');
+  useEffect(() => () => {
+    const open = request.current;
+    request.current = null;
+    open?.abort();
+  }, []);
+
+  async function preparePreview(text: string, isCurrent = () => true): Promise<boolean> {
+    const parsed = parseStationPack(text);
+    if (!parsed.ok) { setMessage(parseMessage[parsed.code]); return false; }
+    // Re-read current state before preview; a confirmation never silently replaces this revision.
+    const previous = await loadStationPack(db);
+    if (!isCurrent()) return false;
+    const change = compareStationPack(parsed.pack, previous);
+    if (change === 'older') { setMessage('This pack is older than the one already loaded.'); return false; }
+    if (change === 'conflict') { setMessage('This pack conflicts with the one already loaded. Ask your lead for a new revision.'); return false; }
+    if (change === 'unchanged') { setMessage('This revision is already loaded. Nothing changed.'); return false; }
+    setImageFailed(false); setShowStations(false);
+    setPreview({pack: parsed.pack, brandingFallback: parsed.brandingFallback, previous});
+    return true;
+  }
+
+  async function getUrl() {
+    if (inFlight.current) return;
+    const open = new AbortController();
+    request.current = open;
+    inFlight.current = true;
+    setBusy(true); setMessage('');
+    const current = () => request.current === open && !open.signal.aborted;
+    try {
+      const result = await fetchStationPackText(url, expoFetch, open.signal);
+      if (request.current !== open) return;
+      if (!result.ok) { setMessage(urlMessage[result.code]); return; }
+      if (await preparePreview(result.text, current)) { setUrl(''); setShowUrl(false); }
+      else if (open.signal.aborted) setMessage(urlMessage.cancelled);
+    } catch {
+      if (current()) setMessage('Could not preview the lake data. The current pack is unchanged.');
+    } finally {
+      if (request.current === open) { request.current = null; inFlight.current = false; setBusy(false); }
+    }
+  }
 
   async function choose() {
     if (inFlight.current) return;
@@ -57,16 +110,7 @@ export function StationPackSettings({db, activePack, onChanged, onBack}: Props) 
       if (file.size > MAX_STATION_PACK_BYTES) {
         setMessage(parseMessage['too-large']); return;
       }
-      const parsed = parseStationPack(await file.text());
-      if (!parsed.ok) { setMessage(parseMessage[parsed.code]); return; }
-      // Re-read current state before preview; a confirmation never silently replaces this revision.
-      const previous = await loadStationPack(db);
-      const change = compareStationPack(parsed.pack, previous);
-      if (change === 'older') { setMessage('This pack is older than the one already loaded.'); return; }
-      if (change === 'conflict') { setMessage('This pack conflicts with the one already loaded. Ask your lead for a new revision.'); return; }
-      if (change === 'unchanged') { setMessage('This revision is already loaded. Nothing changed.'); return; }
-      setImageFailed(false); setShowStations(false);
-      setPreview({pack: parsed.pack, brandingFallback: parsed.brandingFallback, previous});
+      await preparePreview(await file.text());
     } catch {
       setMessage('Could not open the lake file. Existing lake data is unchanged.');
     } finally {
@@ -110,7 +154,7 @@ export function StationPackSettings({db, activePack, onChanged, onBack}: Props) 
     <Text accessibilityRole="header" style={styles.heading}>{preview ? 'Review lake data' : 'Lake data'}</Text>
     <Text style={styles.body}>{preview ?
       'Check this is the test pack you meant to load. Nothing changes until you tap Use this pack.' :
-      'Load the JSON file from your sampling lead. Once loaded, this lake data works without internet.'}</Text>
+      'Load a JSON file or link from your sampling lead. Once loaded, lake data works without internet.'}</Text>
     <View style={styles.card}>
       {logo && !imageFailed && <Image accessibilityIgnoresInvertColors accessible accessibilityLabel={logo.alt ?? 'Organization logo'}
         style={styles.logo} resizeMode="contain" onError={() => setImageFailed(true)}
@@ -132,7 +176,7 @@ export function StationPackSettings({db, activePack, onChanged, onBack}: Props) 
         <Text style={styles.body}>{s.lake} · {s.accessMode} · station revision {s.revision}</Text>
       </View>)}
     </>}
-    {busy && <ActivityIndicator accessibilityLabel={preview ? 'Saving lake data' : 'Opening lake file'} color="#0b584b" />}
+    {busy && <ActivityIndicator accessibilityLabel={preview ? 'Saving lake data' : showUrl ? 'Opening JSON link' : 'Opening lake file'} color="#0b584b" />}
     {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
     {preview ? <>
       <Button label="Use this pack" onPress={() => void confirm()} disabled={busy} />
@@ -144,7 +188,21 @@ export function StationPackSettings({db, activePack, onChanged, onBack}: Props) 
         <Text style={styles.body}>{s.lake} · {s.accessMode} · station revision {s.revision}</Text>
       </View>)}
     </> : <>
-      <Button label="Choose JSON file" onPress={() => void choose()} disabled={busy} />
+      {!showUrl ? <>
+        <Button label="Choose JSON file" onPress={() => void choose()} disabled={busy} />
+        <Button label="Import from URL" onPress={() => { setMessage(''); setShowUrl(true); }} disabled={busy} secondary />
+      </> : <>
+        <Text style={styles.cardTitle}>Lake JSON URL</Text>
+        <Text style={styles.body}>Paste a public HTTPS link from your sampling lead. Internet is needed just to download it.</Text>
+        <TextInput accessibilityLabel="Lake JSON URL" style={styles.input} placeholder="https://…"
+          placeholderTextColor="#546D70" keyboardType="url" autoCapitalize="none" autoCorrect={false}
+          maxLength={MAX_STATION_PACK_URL} value={url} editable={!busy} onChangeText={setUrl} />
+        <Button label="Preview lake data" onPress={() => void getUrl()} disabled={busy || !url.trim()} />
+        <Button label={busy ? 'Cancel download' : 'Use a file instead'} onPress={() => {
+          if (busy) request.current?.abort();
+          else {setShowUrl(false); setUrl(''); setMessage('');}
+        }} secondary />
+      </>}
       <Button label="Back to Settings" onPress={onBack} disabled={busy} secondary />
     </>}
   </ScrollView>;
@@ -161,6 +219,7 @@ const styles = StyleSheet.create({
   logo: { width: 64, height: 64, marginBottom: 5, borderRadius: 8 },
   station: { borderRadius: 10, borderColor: '#a5beb7', borderWidth: 1, padding: 12, backgroundColor: '#ffffff' },
   stationName: { color: '#102b32', fontSize: 16, fontWeight: '700' },
+  input: { minHeight:52, borderWidth:1.5, borderColor:'#4c6f79', borderRadius:9, backgroundColor:'#fff', paddingHorizontal:12, color:'#102b32', fontSize:17 },
   notice: { borderRadius: 10, backgroundColor: '#e6f1ed', color: '#102b32', padding: 12, fontSize: 16, lineHeight: 23 },
   button: { minHeight: 52, paddingHorizontal: 15, paddingVertical: 12, flexDirection: 'row', alignItems: 'center',
     justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: '#075649', backgroundColor: '#075649' },

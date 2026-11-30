@@ -10,7 +10,7 @@
 | [04 · Past visits and paper](04-past-and-paper.svg) | History list, depth profile, the shared Visit Details screen in paper mode |
 | [05 · Diagnostics](05-diagnostics.svg) | Diagnostics home, foreground GPS test, Google authorization and sandbox file check |
 | [06 · Details and exceptions](06-details-and-exceptions.svg) | Secchi and calibration, exact readings table, partial finish |
-| [07 · Lake data settings](07-lake-data.svg) | Settings, local JSON file picker, preview and explicit confirmation |
+| [07 · Lake data settings](07-lake-data.svg) | Settings, JSON file or public URL, shared preview and explicit confirmation |
 | [08 · Demo Sheet](08-demo-sheet.svg) | Explicit synthetic send and read-only sample history from the demo Sheet |
 
 ## Start here
