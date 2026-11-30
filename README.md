@@ -56,7 +56,7 @@ For the planned Sheets pilot, see [Create the Google Cloud project](design/googl
 
 ## Offline entry from paper
 
-- **Enter from paper** is a separate entry point on Visits. It uses preloaded station cards and the same local save, resume, repeat, partial, export and review flow as field capture. It does not request GPS or require network access.
+- **Enter from paper** on Home is a shortcut into the same lake/station picker and Visit Details form, not a separate form or extra step. It selects **From paper** mode: the sampling date and time start blank, the form asks for the original values, and GPS controls and prompts are absent throughout the visit. The same readings, review, save and resume flow works offline.
 - Record the original sampling date, local time if known, lake/site, and original observer details when available. Keep transcription time and recorder separate. Use only location and accuracy documented on the original form; mark them as transcribed and never use the phone's current location or the planned pin as the actual sample location. Missing or uncertain data is flagged, not invented.
 - Copy actual depths, readings and notes as recorded. Don't replace blanks with zeros or silently reinterpret illegible values. Label the visit **Entered from paper** for the reviewer and allow an internal original-sheet reference. A photo is not required in the pilot.
 - The reviewer checks for an existing digital visit for that site and sampling time before approval, compares against the original sheet when needed, and resolves any match without silently merging. Approved records use the same export rules, keyed to the original sampling date.
