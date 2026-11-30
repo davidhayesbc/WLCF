@@ -1,6 +1,6 @@
 # WLCF agent guidance
 
-Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [SVG walkthrough](design/field-ux.svg). For the next offline milestone, the [visit navigation and depth profile proposal](design/visit-navigation.md) takes precedence over older screen order. Milestone 1 offline preview and the optional Android [Google sandbox access check](design/google-sandbox-test.md) are implemented; real-phone verification is pending. Keep the auth checkpoint separate from visit delivery. Acceptance criteria are not evidence of verification.
+Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [current SVG mockups and walkthrough](design/mockups/README.md). For the next offline milestone, the [visit navigation and depth profile proposal](design/visit-navigation.md) takes precedence over older screen order. Milestone 1 offline preview and the optional Android [Google sandbox access check](design/google-sandbox-test.md) are implemented; the sandbox auth and file-level edit-access checks passed on a Pixel, not the full visit flow or iPhone. Keep the auth checkpoint separate from visit delivery. Acceptance criteria are not evidence of verification.
 
 **No custom backend server or login gate for capture.** Follow the [provider contract](design/storage-providers.md) and [organization-pack contract](design/organization-packs.md). Google Sheets is the first transport; drafts stay local and only explicit submissions enter the durable queue. The older SVG handoff and sign-in lanes are historical.
 
@@ -20,6 +20,8 @@ Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone
 - **Wind and rain are constraints, not reasons to push through.** Design for glare, spray, wet or cold fingers, movement, and noise on a boat or paddleboard. Feedback must be visible; sound and vibration can only supplement it. Allow a safe pause, paper fallback, partial finish, or deferral without penalty. Do not ask anyone to use the phone while paddling, steering, balancing, or handling the probe. On-water use must follow the Foundation's approved procedures; support for this context is not approval to sample from a paddleboard.
 
 ## Screen flow
+
+Use the [current boards](design/mockups/README.md) for screen order: Home → New visit / Past visits, with Resume first when available. Put Settings & diagnostics outside the main task. The table below defines field behaviour; later submit/reviewer routes are not part of the next offline milestone.
 
 | Screen | What leads | Interaction and fallback |
 | --- | --- | --- |

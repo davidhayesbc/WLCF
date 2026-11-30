@@ -1,8 +1,8 @@
 # WLCF · Whistler Lakes field-app prototype
 
-**Status:** Milestone 1 Android/iOS preview source is in this repo. No custom backend or visit delivery is implemented. The demo includes offline visit details for the field form. Android also has an optional [Google sandbox authorization check](design/google-sandbox-test.md); this is not a login gate and makes no writes. Real-phone verification is still pending. See [install and test instructions](design/milestone-1-test.md).
+**Status:** Milestone 1 Android/iOS preview source is in this repo. No custom backend or visit delivery is implemented. The demo includes offline visit details for the field form. Android also has an optional [Google sandbox authorization check](design/google-sandbox-test.md); this is not a login gate and makes no writes. Android sandbox authorization and file-level edit access were verified on a Pixel; iPhone and full visit-flow verification remain separate. See [install and test instructions](design/milestone-1-test.md).
 
-[Field and paper-entry UX walkthrough](design/field-ux.svg) (historical delivery screens; follow this spec for handoff) · [Agent UX guide](AGENTS.md) · [Organization packs and optional branding](design/organization-packs.md)
+[Current visit-flow and diagnostics mockups](design/mockups/README.md) · [Historical field and handoff walkthrough](design/field-ux.svg) · [Agent UX guide](AGENTS.md) · [Organization packs and optional branding](design/organization-packs.md)
 
 **Architecture decision:** No custom backend server. Capture works offline without sign-in. The first [storage provider](design/storage-providers.md) sends explicitly submitted visits directly to an authorized Google Sheet once the app has connectivity. Keep versioned file export as a fallback and review separate from delivery.
 

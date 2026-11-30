@@ -2,6 +2,8 @@
 
 Design proposal for the next offline UX milestone. Keep the current signed demo and Google check available for device verification. This proposal does not enable live stations, workbook reads or uploads.
 
+See the [current mockups and walkthrough](mockups/README.md) for illustrated screens and diagnostic states.
+
 ## Launch and home
 
 Show the organization's local logo and name during startup, then go straight to Home as soon as the app is ready. No timed splash, animation requirement, internet fetch or sign-in. If the OS splash cannot change after installing a different organization's pack, use a neutral first frame and render the imported logo on the first app frame. Show the organization name in text even if the logo is missing.
@@ -25,6 +27,10 @@ Home has two large actions: **New visit** and **Past visits**. If there is unfin
 - Open a read-only **Profile**. Lead with lake, station, sampling date/time and status. Show an optional one-line conditions summary. Put original visit details below the readings. Corrections, when supported, are a separate deliberate action.
 - Put **depth (m)** on a shared visual convention, with the surface at the top and deeper values down the screen. Show one horizontal measurement scale at a time with large **Temperature (°C)** and **Dissolved oxygen (mg/L)** choices. Use discrete markers for the samples. Clear points and grid lines should work without colour; do not use a dual-axis chart or require touch precision. If segments are drawn, do not bridge recorded missing samples or extrapolate; repeated depths remain distinct observations and must never be automatically averaged.
 - Put a clearly labelled **Readings table** under the chart with actual depth, exact temperature and exact dissolved oxygen values, units, and missing/repeated flags. No 1 m value is inferred from another depth. A no-data or one-point profile is still readable. Chart labels, status and table must work with large text and VoiceOver/TalkBack. Configurable additional measurements can wait for confirmed schema and units.
+
+## Diagnostics
+
+Open **Settings & diagnostics → Diagnostics** from Home. Offer separate foreground GPS and Google connection checks, with no dependency for either New visit or Past visits. Real GPS test fixes are transient, never compared with the demo pin or attached to a draft. The Android Google check distinguishes app authorization from native sandbox Sheet file-level edit access; neither reads or writes cells. See the [diagnostics board](mockups/05-diagnostics.svg) and [test states](mockups/README.md#diagnostics-states-and-privacy).
 
 ## Test the first offline handoff
 
