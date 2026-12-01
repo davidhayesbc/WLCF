@@ -40,37 +40,32 @@
     <text x="98" y="205" fill="white" font-size="15" font-weight="700" text-anchor="middle">Temperature</text>
     <rect x="181" y="174" width="155" height="52" rx="12" fill="white" stroke="#A5BEB7" />
     <text x="258" y="205" fill="#075649" font-size="14" font-weight="700" text-anchor="middle">Dissolved oxygen</text>
-    <text x="24" y="252" fill="#102B32" font-size="16" font-weight="700" text-anchor="start">Water temperature (°C)</text>
-    <text x="24" y="275" fill="#36565A" font-size="12" font-weight="400" text-anchor="start">Depth (m)</text>
-    <text x="86" y="287" fill="#36565A" font-size="12" font-weight="400" text-anchor="middle">10</text>
-    <text x="137" y="287" fill="#36565A" font-size="12" font-weight="400" text-anchor="middle">12</text>
-    <text x="188" y="287" fill="#36565A" font-size="12" font-weight="400" text-anchor="middle">14</text>
-    <text x="239" y="287" fill="#36565A" font-size="12" font-weight="400" text-anchor="middle">16</text>
-    <text x="290" y="287" fill="#36565A" font-size="12" font-weight="400" text-anchor="middle">18</text>
-    <path d="M81 299 H302 V299" stroke="#A5BEB7" fill="none" />
-    <text x="62" y="303" fill="#36565A" font-size="12" font-weight="400" text-anchor="end">0</text>
-    <path d="M81 329 H302 V329" stroke="#A5BEB7" fill="none" />
-    <text x="62" y="333" fill="#36565A" font-size="12" font-weight="400" text-anchor="end">1</text>
-    <path d="M81 359 H302 V359" stroke="#A5BEB7" fill="none" />
-    <text x="62" y="363" fill="#36565A" font-size="12" font-weight="400" text-anchor="end">2</text>
-    <path d="M81 389 H302 V389" stroke="#A5BEB7" fill="none" />
-    <text x="62" y="393" fill="#36565A" font-size="12" font-weight="400" text-anchor="end">3</text>
-    <path d="M81 419 H302 V419" stroke="#A5BEB7" fill="none" />
-    <text x="62" y="423" fill="#36565A" font-size="12" font-weight="400" text-anchor="end">4</text>
-    <path d="M81 449 H302 V449" stroke="#A5BEB7" fill="none" />
-    <text x="62" y="453" fill="#36565A" font-size="12" font-weight="400" text-anchor="end">5</text>
-    <circle cx="274.69999999999993" cy="299" r="5.5" fill="#075649" />
-    <circle cx="264.5" cy="314.0" r="5.5" fill="#075649" />
-    <circle cx="254.30000000000004" cy="329" r="5.5" fill="#075649" />
-    <circle cx="165.05" cy="374.0" r="5.5" fill="#075649" />
-    <circle cx="106.40000000000002" cy="449" r="5.5" fill="#075649" />
-    <circle cx="254.29999999999998" cy="329" r="9" fill="none" stroke="#075649" stroke-width="1.7" />
-    <text x="24" y="472" fill="#36565A" font-size="15" font-weight="400" text-anchor="start">Ring = 2 readings at this point.</text>
-    <text x="24" y="495" fill="#36565A" font-size="15" font-weight="400" text-anchor="start">Switch to oxygen or read exact values.</text>
-    <rect x="24" y="514" width="312" height="52" rx="12" fill="white" stroke="#A5BEB7" />
-    <text x="180" y="546.0" fill="#075649" font-size="17" font-weight="700" text-anchor="middle">Readings table</text>
-    <rect x="24" y="578" width="312" height="52" rx="12" fill="white" stroke="#A5BEB7" />
-    <text x="180" y="610.0" fill="#075649" font-size="17" font-weight="700" text-anchor="middle">Visit details</text>
+    <text x="24" y="252" fill="#102B32" font-size="16" font-weight="700" text-anchor="start">Depth (m) ↓</text>
+    <path d="M81 290 V455 H302 M112 450 V455 M191.5 450 V455 M271 450 V455" stroke="#42747B" fill="none" />
+    <text x="112" y="473" fill="#36565A" font-size="13" text-anchor="middle">10</text>
+    <text x="191.5" y="473" fill="#36565A" font-size="13" text-anchor="middle">14</text>
+    <text x="271" y="473" fill="#36565A" font-size="13" text-anchor="middle">18</text>
+    <path d="M81 299 H302" stroke="#A5BEB7" fill="none" />
+    <text x="72" y="303" fill="#36565A" font-size="13" text-anchor="end">0</text>
+    <path d="M81 335 H302" stroke="#A5BEB7" fill="none" />
+    <text x="72" y="339" fill="#36565A" font-size="13" text-anchor="end">1.25</text>
+    <path d="M81 371 H302" stroke="#A5BEB7" fill="none" />
+    <text x="72" y="375" fill="#36565A" font-size="13" text-anchor="end">2.5</text>
+    <path d="M81 407 H302" stroke="#A5BEB7" fill="none" />
+    <text x="72" y="411" fill="#36565A" font-size="13" text-anchor="end">3.75</text>
+    <path d="M81 443 H302" stroke="#A5BEB7" fill="none" />
+    <text x="72" y="447" fill="#36565A" font-size="13" text-anchor="end">5</text>
+    <circle cx="271" cy="299" r="5.5" fill="#075649" />
+    <circle cx="261" cy="317" r="5.5" fill="#075649" />
+    <circle cx="251" cy="335" r="8" fill="white" stroke="#075649" stroke-width="2" />
+    <circle cx="181.5" cy="371" r="5.5" fill="#075649" />
+    <circle cx="112" cy="443" r="5.5" fill="#075649" />
+    <text x="187" y="491" fill="#102B32" font-size="15" font-weight="700" text-anchor="middle">Temperature (°C)</text>
+    <text x="24" y="514" fill="#36565A" font-size="14" font-weight="400" text-anchor="start">Ring = overlapping readings.</text>
+    <rect x="24" y="527" width="312" height="52" rx="12" fill="white" stroke="#A5BEB7" />
+    <text x="180" y="559.0" fill="#075649" font-size="17" font-weight="700" text-anchor="middle">Readings table</text>
+    <rect x="24" y="591" width="312" height="52" rx="12" fill="white" stroke="#A5BEB7" />
+    <text x="180" y="623.0" fill="#075649" font-size="17" font-weight="700" text-anchor="middle">Visit details</text>
     <path d="M22 657 H338 V657" stroke="#A5BEB7" fill="none" />
     <text x="180" y="677" fill="#36565A" font-size="11" font-weight="400" text-anchor="middle">Whistler Lakes Conservation Foundation</text>
     <text x="2" y="721" fill="#36565A" font-size="14" font-weight="400" text-anchor="start">Depth increases downward; values stay exact.</text>

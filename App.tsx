@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, AppState, BackHandler, Image, Keyboard, KeyboardAvoidingView, Linking, Platform,
-  Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { requireOptionalNativeModule } from 'expo';
 import { authorizationDiagnostic, demoSheetConfigId, sandboxFileId } from './src/google-sandbox-input';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { parseReading } from './src/model';
+import { depthAxisTitle, profileAxisTitles, profileChart, type ProfileQuantity } from './src/profile-chart';
 import { loadLocalVisits, persistVisit, removeDraft, loadDelivery, pinDelivery, confirmDelivery, type Delivery, type LocalVisits } from './src/visit-storage';
 import { bundledStation, finishVisit, newVisit, newVisitId, recordObservation, sortedHistory, type Observation, type StationSnapshot, type Visit } from './src/visits';
 import { googleResult, makeDemoPayload, parseSamples, samplesForLake, sheetStatus, type RemoteProfile } from './src/demo-exchange';
@@ -365,32 +366,42 @@ const makeStations = (packs: StationPack[]): StationSnapshot[] => [
 ];
 
 function RemoteChart({ rows }: { rows: Observation[] }) {
-  const [quantity, setQuantity] = useState<'temperature' | 'oxygen'>('temperature');
-  const dots = rows.flatMap(r => {
-    const x = parseReading(r[quantity]), y = parseReading(r.depth);
-    return x !== null && y !== null ? [{ x, y }] : [];
-  });
-  const xmin = Math.min(...dots.map(p => p.x));
-  const xmax = Math.max(...dots.map(p => p.x));
-  const ymax = Math.max(1, ...dots.map(p => p.y));
-  const shown = new Map<string, { x: number; y: number; count: number }>();
-  for (const d of dots) {
-    const key = `${d.x}|${d.y}`;
-    shown.set(key, { ...d, count: (shown.get(key)?.count ?? 0) + 1 });
-  }
-  const unit = quantity === 'temperature' ? '°C' : 'mg/L';
+  const [quantity, setQuantity] = useState<ProfileQuantity>('temperature');
+  const { fontScale } = useWindowDimensions();
+  const chart = profileChart(rows, quantity);
+  const tickOffset = 10 * Math.min(fontScale, 1.6);
   return <>
-    <Button title={`Temperature (°C)${quantity === 'temperature' ? ' · selected' : ''}`} secondary={quantity !== 'temperature'} action={() => setQuantity('temperature')} />
-    <Button title={`Dissolved oxygen (mg/L)${quantity === 'oxygen' ? ' · selected' : ''}`} secondary={quantity !== 'oxygen'} action={() => setQuantity('oxygen')} />
-    {dots.length > 0 ? <View style={s.card} accessible accessibilityLabel={`Profile plot, ${dots.length} samples. Depth increases downward. Exact readings are below.`}>
-      <Text style={s.label}>Depth (m), surface at top</Text>
-      <View style={s.chart}>
-        {[0,25,50,75,100].map(n => <View key={n} style={[s.gridLine, {top: `${6 + .88*n}%`}]} />)}
-        {Array.from(shown.entries()).map(([key,p]) => <View key={key} style={[s.dot, p.count > 1 && s.ring, {
-          left: `${8 + 84 * (xmin === xmax ? .5 : (p.x-xmin)/(xmax-xmin))}%`, top: `${6 + 88 * p.y/ymax}%`
-        }]} />)}
+    {(['temperature', 'oxygen'] as const).map(key =>
+      <Button key={key} title={`${profileAxisTitles[key]}${quantity === key ? ' · selected' : ''}`}
+        secondary={quantity !== key} action={() => setQuantity(key)} />)}
+    {chart ? <View style={s.card} accessible accessibilityLabel={
+      `${profileAxisTitles[quantity]} by depth in metres. ${chart.count} samples. Surface at the top. Exact readings are below.`
+    }>
+      <Text style={s.label}>{depthAxisTitle} ↓</Text>
+      <View style={s.chartLayout}>
+        <View style={{ width: Math.min(75, 44 * fontScale), height: 180 }}>
+          {chart.depthTicks.map(tick => <Text key={tick.label} numberOfLines={1} adjustsFontSizeToFit
+            maxFontSizeMultiplier={1.6}
+            style={[s.chartTick, s.depthTick, { top: `${tick.position}%`, marginTop: -tickOffset }]}>{tick.label}</Text>)}
+        </View>
+        <View style={s.chartColumn}>
+          <View style={s.chart}>
+            {chart.depthTicks.map(tick => <View key={tick.label} style={[s.gridLine, { top: `${tick.position}%` }]} />)}
+            {chart.measurementTicks.map(tick => <View key={tick.label}
+              style={[s.chartTickMark, { left: `${tick.position}%` }]} />)}
+            {chart.points.map(p => <View key={p.key} style={[s.dot, p.count > 1 && s.ring, {
+              left: `${p.left}%`, top: `${p.top}%`
+            }]} />)}
+          </View>
+          <View style={{ height: 20 * Math.min(fontScale, 1.6) + 5 }}>
+            {chart.measurementTicks.map(tick => <Text key={tick.label} numberOfLines={1} adjustsFontSizeToFit
+              maxFontSizeMultiplier={1.6}
+              style={[s.chartTick, s.measurementTick, { left: `${tick.position - 14}%` }]}>{tick.label}</Text>)}
+          </View>
+        </View>
       </View>
-      <Text style={s.data}>0–{ymax} m · {xmin === xmax ? xmin : `${xmin}–${xmax}`} {unit}. A ring indicates overlapping readings.</Text>
+      <Text style={[s.label, s.chartXAxis]}>{profileAxisTitles[quantity]}</Text>
+      {chart.points.some(point => point.count > 1) && <Text style={s.meta}>Ring = overlapping readings.</Text>}
     </View> : <Text style={s.body}>No measurements for this view. See the exact table below.</Text>}
   </>;
 }
@@ -881,6 +892,13 @@ const s = StyleSheet.create({
   brandTitle: { fontSize: 28, fontWeight: '800', color: '#fff' },
   brandName: { fontSize: 15, lineHeight: 20, color: '#dcf2ed', marginTop: 3 },
   resumeCard: { backgroundColor: '#e6f2ed', borderColor: '#a2c7b8' },
+  chartLayout: { flexDirection: 'row' },
+  chartColumn: { flex: 1 },
+  chartTick: { position: 'absolute', color: INK, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'], includeFontPadding: false },
+  depthTick: { left: 0, right: 7, textAlign: 'right' },
+  measurementTick: { top: 5, width: '28%', textAlign: 'center' },
+  chartTickMark: { position: 'absolute', bottom: 0, width: 1, height: 5, backgroundColor: '#42747b' },
+  chartXAxis: { textAlign: 'center' },
   chart: { height: 180, borderLeftWidth: 1, borderBottomWidth: 1, borderColor: '#42747b' },
   gridLine: { position: 'absolute', width: '100%', height: 1, backgroundColor: '#a4c0b7' },
   dot: { width: 10, height: 10, marginLeft: -5, marginTop: -5, position: 'absolute', borderRadius: 8, backgroundColor: TEAL },
