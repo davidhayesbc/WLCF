@@ -35,3 +35,12 @@ Open **Settings & diagnostics → Diagnostics** from Home. Offer separate foregr
 ## Test the first offline handoff
 
 Use fake lakes and depth data. Confirm a new visit reaches depth entry without network or login; force-close mid-read and resume without losing edits. Find a finished visit and a partial in History without accidentally editing either. Verify an irregular depth, a repeated depth and a missing reading are portrayed correctly; compare chart markers and rows with the fixture. On a phone, try the flow one-handed and with large system text before approving it for a field pilot.
+
+## Field-flow polish and variable lake depth
+
+- A lake with one station opens Visit Details directly; a lake with multiple stations shows the station choices. Demo location tools stay tucked under Station & GPS, separate from the real foreground GPS diagnostic. Importing a single-lake setup does not replace the app’s organization branding.
+- Conditions, Water & instrument, Depth readings, and Review share progress. Continue and Pause stay reachable while completing the forms. The compass picker keeps arrows beside the direction labels and does not expand the main form. Secchi pair and reported-average entry preserve each other’s raw values.
+- Choosing **Not reached** or **Not measured** records a skipped depth, not a number. If today's lake depth was entered, the app can explicitly skip the remaining suggested depths below that bottom, but cannot replace an existing reading or an unfinished numeric entry. A visit can be completed with skipped depths if at least one depth was measured and no steps remain unfinished. **Finish partial** handles ending early without resolving the remaining steps.
+- Review counts measured, skipped and unfinished separately. Correcting a reading returns to the original screen and depth. Paper entries do not default to today; if original date or time is unknown, confirm local-only saving without fabricating a value. Invalid entered dates/times need correction or explicit removal.
+- **Discard unfinished visit** is a separate two-step action, not Pause or Back. It only deletes the current local draft, with no changes to previously saved visits. If deletion fails, the draft remains available.
+- History distinguishes local visits from read-only Sheet samples. Profiles use one switched measurement axis and an exact readings table; skipped values stay out of the plot. Google sign-in, lake Sheet access and demo Sheet setup are distinct checks; none of these screens send observations.

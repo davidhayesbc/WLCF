@@ -22,7 +22,7 @@ const record = (depth: string, temperature: string, oxygen: string): Observation
 
 export function makeDemoPayload(v: Visit): string | null {
   if (!v.station.bundledDemo || v.station.id !== bundledStation.id || v.station.packId !== bundledStation.packId
-    || v.status === 'draft' || !idPattern.test(v.id) || v.id.startsWith('sample-')) return null;
+    || v.status === 'draft' || v.dateTimeIncomplete || !idPattern.test(v.id) || v.id.startsWith('sample-')) return null;
   const readings = v.observations.filter(o => o.recorded).flatMap((o): DemoRecord['readings'] => {
     const m = numeric(o.depth);
     const t = numeric(o.temperature);

@@ -45,7 +45,8 @@ export async function persistVisit(db: SQLiteDatabase, visit: Visit): Promise<vo
 }
 
 export async function removeDraft(db: SQLiteDatabase, id: string): Promise<void> {
-  await db.runAsync("DELETE FROM field_visits WHERE id = ? AND status = 'draft'", id);
+  const result = await db.runAsync("DELETE FROM field_visits WHERE id = ? AND status = 'draft'", id);
+  if (result.changes !== 1) throw new Error('Draft not found; no visits were removed');
 }
 
 export async function loadDelivery(db: SQLiteDatabase, id: string): Promise<Delivery | null> {

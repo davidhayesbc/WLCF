@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { fetch as expoFetch } from 'expo/fetch';
 import { fetchStationPackText, MAX_STATION_PACK_URL, type UrlImportError } from './station-pack-url.ts';
 import * as DocumentPicker from 'expo-document-picker';
@@ -10,6 +10,9 @@ import { installStationPack, loadLakeSetups, loadStationPack } from './station-p
 
 type Props = { db: SQLiteDatabase; activePack: StationPack | null; setups: StationPack[]; onChanged: (pack: StationPack) => void; onBack: () => void };
 type Preview = { pack: StationPack; brandingFallback: boolean; previous: StationPack | null };
+type ImportStep = 'overview' | 'source' | 'link';
+const INK = '#102b38';
+const TEAL = '#005d58';
 const parseMessage: Record<StationPackErrorCode, string> = {
   'too-large': 'This file is too large. Choose a lake JSON file under 192 KiB.',
   'invalid-json': 'This file could not be read as lake JSON. Ask your lead for the test pack.',
@@ -33,7 +36,7 @@ function Button({label, onPress, disabled, secondary = false}: {
   label: string; onPress: () => void; disabled?: boolean; secondary?: boolean;
 }) {
   return <Pressable accessibilityRole="button" accessibilityState={{disabled: !!disabled}}
-    disabled={disabled} onPress={onPress}
+    disabled={disabled} onPress={onPress} accessibilityLabel={label}
     style={({pressed}) => [styles.button, secondary && styles.secondary, pressed && styles.pressed, disabled && styles.disabled]}>
     <Text style={[styles.buttonLabel, secondary && styles.secondaryLabel]}>{label}</Text>
   </Pressable>;
@@ -46,7 +49,7 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
   const [showStations, setShowStations] = useState(false);
   const inFlight = useRef(false);
   const request = useRef<AbortController | null>(null);
-  const [showUrl, setShowUrl] = useState(false);
+  const [step, setStep] = useState<ImportStep>('overview');
   const [url, setUrl] = useState('');
   useEffect(() => () => {
     const open = request.current;
@@ -83,7 +86,7 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
       const result = await fetchStationPackText(url, expoFetch, open.signal);
       if (request.current !== open) return;
       if (!result.ok) { setMessage(urlMessage[result.code]); return; }
-      if (await preparePreview(result.text, current)) { setUrl(''); setShowUrl(false); }
+      if (await preparePreview(result.text, current)) { setUrl(''); }
       else if (open.signal.aborted) setMessage(urlMessage.cancelled);
     } catch {
       if (current()) setMessage('Could not preview the lake data. The current pack is unchanged.');
@@ -141,7 +144,7 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
         return;
       }
       onChanged(preview.pack);
-      setPreview(null);
+      setPreview(null); setStep('overview');
       setMessage(result === 'unchanged' ? 'This revision is already loaded.' : 'Lake data loaded. It is ready to use offline.');
     } catch {
       setMessage('Could not save on this phone. Try again. Previously loaded lake data is unchanged.');
@@ -150,90 +153,122 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
     }
   }
 
-  const pack = preview?.pack ?? activePack;
-  const logo = preview?.pack.branding?.logo;
-  const count = new Set(pack?.stations.map(s => s.lake)).size;
-  return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-    <Text accessibilityRole="header" style={styles.heading}>{preview ? 'Review lake data' : 'Lake data'}</Text>
-    <Text style={styles.body}>{preview ?
-      'Check this is the test pack you meant to load. Nothing changes until you tap Use this pack.' :
-      'Import one JSON per lake. Each lake stays available offline; loading another lake does not remove it.'}</Text>
-    <View style={styles.card}>
-      {logo && !imageFailed && <Image accessibilityIgnoresInvertColors accessible accessibilityLabel={logo.alt ?? 'Organization logo'}
-        style={styles.logo} resizeMode="contain" onError={() => setImageFailed(true)}
-        source={{uri: 'data:image/png;base64,' + logo.base64}} />}
-      <Text accessibilityRole="header" style={styles.cardTitle}>{pack?.schemaVersion === 3 ? pack.lake.name : pack?.organization.displayName ?? 'Built-in Demo Lake'}</Text>
-      {pack?.schemaVersion === 3 && <Text style={styles.body}>{pack.organization.displayName} · Demo Sheet included</Text>}
-      <Text style={styles.body}>{pack ?
-        `Revision ${pack.revision} · Published ${pack.publishedAt.slice(0, 10)}` :
-        'No imported pack · Ready offline'}</Text>
-      <Text style={styles.body}>{pack ? `${count} ${count === 1 ? 'lake' : 'lakes'} · ${pack.stations.length} ${pack.stations.length === 1 ? 'station' : 'stations'}` : '1 lake · 1 station'}</Text>
-    </View>
-    {preview && <>
-      {preview.pack.schemaVersion === 3 && <Text style={styles.body}>This saves the lake and its demo Sheet on this phone. The app won’t open Google or send anything during import.</Text>}
-      {preview.pack.schemaVersion !== 3 && preview.previous && preview.previous.organization.id !== preview.pack.organization.id &&
-        <Text style={styles.body}>This changes which organization is active. Existing visits and their station revisions are kept.</Text>}
-      {preview.brandingFallback && <Text style={styles.body}>Some branding could not be used. Lake data was still checked.</Text>}
-      <Text style={styles.body}>Fictional stations only. Do not use these pins for navigation.</Text>
-      <Text accessibilityRole="header" style={styles.cardTitle}>Stations in this pack</Text>
-      {preview.pack.stations.slice(0, 3).map(s => <View key={s.id} style={styles.station}>
-        <Text style={styles.stationName}>{s.name}</Text>
-        <Text style={styles.body}>{s.lake} · {s.accessMode} · station revision {s.revision}</Text>
-      </View>)}
-    </>}
-    {busy && <ActivityIndicator accessibilityLabel={preview ? 'Saving lake data' : showUrl ? 'Opening JSON link' : 'Opening lake file'} color="#0b584b" />}
-    {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
-    {preview ? <>
-      <Button label="Use this pack" onPress={() => void confirm()} disabled={busy} />
-      <Button label="Cancel import" onPress={() => { setPreview(null); setMessage('Existing lake data is unchanged.'); }} disabled={busy} secondary />
-      {preview.pack.stations.length > 3 && <Button label={showStations ? 'Hide additional stations' : 'Show all stations'}
-        onPress={() => setShowStations(value => !value)} disabled={busy} secondary />}
-      {showStations && preview.pack.stations.slice(3).map(s => <View key={s.id} style={styles.station}>
-        <Text style={styles.stationName}>{s.name}</Text>
-        <Text style={styles.body}>{s.lake} · {s.accessMode} · station revision {s.revision}</Text>
-      </View>)}
-    </> : <>
-      {setups.length > 0 && <View style={styles.card}>
-        <Text accessibilityRole="header" style={styles.cardTitle}>Lake setups on this phone</Text>
-        {setups.map(p => p.schemaVersion === 3 && <Text style={styles.body} key={stationPackKey(p)}>{p.lake.name} · {p.organization.displayName} · Revision {p.revision}</Text>)}
-      </View>}
-      {!showUrl ? <>
-        <Button label="Choose JSON file" onPress={() => void choose()} disabled={busy} />
-        <Button label="Import from URL" onPress={() => { setMessage(''); setShowUrl(true); }} disabled={busy} secondary />
-      </> : <>
-        <Text style={styles.cardTitle}>Lake JSON URL</Text>
-        <Text style={styles.body}>Paste a public HTTPS link from your sampling lead. Internet is needed just to download it.</Text>
-        <TextInput accessibilityLabel="Lake JSON URL" style={styles.input} placeholder="https://…"
+  function go(next: ImportStep) {
+    setStep(next); setMessage(''); setUrl('');
+  }
+  function dismissPreview() {
+    setPreview(null); go('overview'); setMessage('Existing lake data is unchanged.');
+  }
+
+  const pack = preview?.pack;
+  const logo = pack?.branding?.logo;
+  const installations = new Map<string, { name: string; detail: string }>([
+    ['builtin', { name: 'Demo Lake', detail: 'Built-in test lake · 1 station' }],
+  ]);
+  for (const setup of [...setups, ...(activePack?.schemaVersion === 3 ? [activePack] : [])]) {
+    if (setup.schemaVersion !== 3) continue;
+    const key = stationPackKey(setup);
+    if (!installations.has(key)) {
+      installations.set(key, { name: setup.lake.name, detail: `${setup.organization.displayName} · Revision ${setup.revision}` });
+    }
+  }
+  if (activePack && activePack.schemaVersion !== 3) {
+    const lakes = new Map<string, number>();
+    for (const station of activePack.stations) lakes.set(station.lake, (lakes.get(station.lake) ?? 0) + 1);
+    for (const [name, count] of lakes) {
+      installations.set(`legacy:${name}`, { name,
+        detail: `${activePack.organization.displayName} · Revision ${activePack.revision} · ${count} ${count === 1 ? 'station' : 'stations'}` });
+    }
+  }
+
+  const heading = preview ? 'Review lake data' : step === 'source' ? 'Add lake' : step === 'link' ? 'Add from link' : 'Lake data';
+  return <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+      <Text accessibilityRole="header" style={styles.heading}>{heading}</Text>
+      {preview && pack ? <>
+        <Text style={styles.body}>Check that this is the lake data you meant to add. Nothing changes until you tap Use this pack.</Text>
+        <View style={styles.card}>
+          {logo && !imageFailed && <Image accessibilityIgnoresInvertColors accessible accessibilityLabel={logo.alt ?? 'Organization logo'}
+            style={styles.logo} resizeMode="contain" onError={() => setImageFailed(true)}
+            source={{uri: 'data:image/png;base64,' + logo.base64}} />}
+          <Text accessibilityRole="header" style={styles.lead}>{pack.schemaVersion === 3 ? pack.lake.name : pack.organization.displayName}</Text>
+          {pack.schemaVersion === 3 && <Text style={styles.meta}>{pack.organization.displayName} · Demo Sheet included</Text>}
+          <Text style={styles.meta}>Revision {pack.revision} · Published {pack.publishedAt.slice(0, 10)}</Text>
+          <Text style={styles.meta}>{pack.stations.length} {pack.stations.length === 1 ? 'station' : 'stations'}</Text>
+        </View>
+        {pack.schemaVersion === 3 && <Text style={styles.body}>Import saves the lake and its demo Sheet on this phone. It doesn’t open Google or send data.</Text>}
+        {pack.schemaVersion !== 3 && preview.previous && preview.previous.organization.id !== pack.organization.id &&
+          <Text style={styles.body}>This changes which organization is active. Existing visits and their station revisions are kept.</Text>}
+        {preview.brandingFallback && <Text style={styles.body}>Some branding could not be used. Lake data was still checked.</Text>}
+        <Text style={styles.body}>Fictional stations only. Do not use these pins for navigation.</Text>
+        <View style={styles.card}>
+          <Text accessibilityRole="header" style={styles.lead}>Stations in this pack</Text>
+          {(showStations ? pack.stations : pack.stations.slice(0, 3)).map(s => <View key={s.id} style={styles.row}>
+            <Text style={styles.label}>{s.name}</Text>
+            <Text style={styles.meta}>{s.lake} · {s.accessMode} · Station revision {s.revision}</Text>
+          </View>)}
+          {pack.stations.length > 3 && <Button label={showStations ? 'Hide additional stations' : 'Show all stations'}
+            onPress={() => setShowStations(value => !value)} disabled={busy} secondary />}
+        </View>
+      </> : step === 'overview' ? <>
+        <Text style={styles.body}>Lake data stays on this phone and works offline.</Text>
+        <View style={styles.card}>
+          <Text accessibilityRole="header" style={styles.lead}>Lakes on this phone</Text>
+          {[...installations].map(([key, lake]) => <View key={key} style={styles.row}>
+            <Text style={styles.label}>{lake.name}</Text>
+            <Text style={styles.meta}>{lake.detail}</Text>
+          </View>)}
+        </View>
+      </> : step === 'source' ?
+        <Text style={styles.body}>Use a lake JSON file or link from your sampling lead.</Text> : <>
+        <Text style={styles.body}>Paste a direct HTTPS link that opens without signing in. Internet is needed to download the file.</Text>
+        <Text style={styles.label}>Lake JSON link</Text>
+        <TextInput accessibilityLabel="Lake JSON link" style={styles.input} placeholder="https://…"
           placeholderTextColor="#546D70" keyboardType="url" autoCapitalize="none" autoCorrect={false}
           maxLength={MAX_STATION_PACK_URL} value={url} editable={!busy} onChangeText={setUrl} />
+      </>}
+      {busy && <ActivityIndicator accessibilityLabel={preview ? 'Saving lake data' : step === 'link' ? 'Opening JSON link' : 'Opening lake file'} color={TEAL} />}
+      {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
+      {preview ? <>
+        <Button label="Use this pack" onPress={() => void confirm()} disabled={busy} />
+        <Button label="Cancel import" onPress={dismissPreview} disabled={busy} secondary />
+      </> : step === 'overview' ? <>
+        <Button label="Add lake" onPress={() => go('source')} disabled={busy} />
+        <Button label="Back to Settings" onPress={onBack} disabled={busy} secondary />
+      </> : step === 'source' ? <>
+        <Button label="File" onPress={() => void choose()} disabled={busy} />
+        <Button label="Link" onPress={() => go('link')} disabled={busy} secondary />
+        <Button label="Back to Lake data" onPress={() => go('overview')} disabled={busy} secondary />
+      </> : <>
         <Button label="Preview lake data" onPress={() => void getUrl()} disabled={busy || !url.trim()} />
-        <Button label={busy ? 'Cancel download' : 'Use a file instead'} onPress={() => {
+        <Button label={busy ? 'Cancel download' : 'Back to import choices'} onPress={() => {
           if (busy) request.current?.abort();
-          else {setShowUrl(false); setUrl(''); setMessage('');}
+          else go('source');
         }} secondary />
       </>}
-      <Button label="Back to Settings" onPress={onBack} disabled={busy} secondary />
-    </>}
-  </ScrollView>;
+    </ScrollView>
+  </KeyboardAvoidingView>;
 }
 export default StationPackSettings;
 
+// Keep this leaf screen in step with the main App frame and controls.
 const styles = StyleSheet.create({
-  page: { paddingHorizontal: 22, paddingTop: 20, paddingBottom: 42, gap: 14, flexGrow: 1, backgroundColor: '#f9fcfa' },
-  heading: { color: '#102b32', fontSize: 30, fontWeight: '800' },
-  body: { color: '#36565a', fontSize: 16, lineHeight: 23 },
-  card: { borderRadius: 14, padding: 16, backgroundColor: '#e6f1ed', gap: 5 },
-  cardTitle: { color: '#102b32', fontSize: 18, fontWeight: '700' },
-  logo: { width: 64, height: 64, marginBottom: 5, borderRadius: 8 },
-  station: { borderRadius: 10, borderColor: '#a5beb7', borderWidth: 1, padding: 12, backgroundColor: '#ffffff' },
-  stationName: { color: '#102b32', fontSize: 16, fontWeight: '700' },
-  input: { minHeight:52, borderWidth:1.5, borderColor:'#4c6f79', borderRadius:9, backgroundColor:'#fff', paddingHorizontal:12, color:'#102b32', fontSize:17 },
-  notice: { borderRadius: 10, backgroundColor: '#e6f1ed', color: '#102b32', padding: 12, fontSize: 16, lineHeight: 23 },
-  button: { minHeight: 52, paddingHorizontal: 15, paddingVertical: 12, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: '#075649', backgroundColor: '#075649' },
-  buttonLabel: { color: '#ffffff', fontSize: 17, textAlign: 'center', fontWeight: '700', flexShrink: 1 },
-  secondary: { backgroundColor: '#ffffff', borderColor: '#a5beb7' },
-  secondaryLabel: { color: '#075649' },
-  pressed: { opacity: 0.82 },
-  disabled: { opacity: 0.55 },
+  fill: { flex: 1, backgroundColor: '#f4f8fa' },
+  page: { paddingHorizontal: 20, paddingVertical: 16, gap: 14, alignSelf: 'center', width: '100%', maxWidth: 580 },
+  heading: { color: INK, fontSize: 34, fontWeight: '800' },
+  lead: { color: INK, fontSize: 23, fontWeight: '800' },
+  body: { fontSize: 18, lineHeight: 26, color: INK },
+  label: { fontSize: 18, fontWeight: '700', color: INK },
+  meta: { fontSize: 15, lineHeight: 21, color: '#395762' },
+  card: { backgroundColor: '#fff', borderRadius: 14, borderColor: '#afc3ca', borderWidth: 1, padding: 15, gap: 12 },
+  row: { gap: 4 },
+  logo: { width: 64, height: 64, borderRadius: 8 },
+  input: { minHeight: 54, borderWidth: 2, borderColor: '#4c6f79', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 8, color: INK, fontSize: 22 },
+  notice: { fontSize: 17, fontWeight: '700', color: '#24574b' },
+  button: { minHeight: 52, backgroundColor: TEAL, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 },
+  buttonLabel: { fontSize: 18, fontWeight: '800', color: '#fff', textAlign: 'center' },
+  secondary: { backgroundColor: '#e5f1f1', borderColor: '#42747b', borderWidth: 1 },
+  secondaryLabel: { color: INK },
+  pressed: { opacity: 0.58 },
+  disabled: { opacity: 0.58 },
 });

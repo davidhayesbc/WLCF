@@ -1,5 +1,5 @@
 import { parseReading, restoreDraft, type Draft } from './model.ts';
-import { samplingDefaults, validVisitDetails, type VisitDetails } from './visit-details.ts';
+import { detailGroups, detailWarning, samplingDefaults, validVisitDetails, type DetailField, type VisitDetails } from './visit-details.ts';
 
 export type StationSnapshot = {
   organization: string; packId: string; packRevision: number;
@@ -8,13 +8,33 @@ export type StationSnapshot = {
   protocolId: string; protocolRevision: number; depths: number[];
   fieldOptions?: unknown; lakeSetupKey?: string; bundledDemo: boolean;
 };
-export type Observation = { depth: string; temperature: string; oxygen: string; recorded: boolean };
+export type SkipReason = 'not-reached' | 'not-measured';
+export type Observation = { depth: string; temperature: string; oxygen: string; recorded: boolean; skipReason?: SkipReason };
+export type ObservationState = 'measured' | 'skipped' | 'unfinished';
+export const skipReasonLabel: Record<SkipReason, string> = {
+  'not-reached': 'Not reached',
+  'not-measured': 'Not measured',
+};
+export function observationState(o: Observation): ObservationState {
+  return !o.recorded ? 'unfinished'
+    : parseReading(o.temperature) !== null || parseReading(o.oxygen) !== null ? 'measured' : 'skipped';
+}
+export function summarizeObservations(observations: Observation[]) {
+  const counts = { measured: 0, skipped: 0, unfinished: 0 };
+  observations.forEach(o => counts[observationState(o)]++);
+  return counts;
+}
+const timeFields = detailGroups[0].fields.filter(f => f.key === 'date' || f.key === 'time');
+export function samplingTimeStatus(details: VisitDetails): 'complete' | 'missing' | 'invalid' {
+  if (timeFields.some(field => detailWarning(field as DetailField, details[field.key] ?? ''))) return 'invalid';
+  return timeFields.every(field => !!details[field.key]?.trim()) ? 'complete' : 'missing';
+}
 export type Visit = {
   schema: 1; id: string; created: string; station: StationSnapshot;
   source: 'field' | 'paper'; lastScreen: 'details' | 'depth' | 'review';
   section: number; cursor: number; observations: Observation[]; details: VisitDetails;
   location: 'none' | 'good' | 'weak' | 'unavailable';
-  status: 'draft' | 'complete' | 'partial'; finished?: string; reason?: string;
+  status: 'draft' | 'complete' | 'partial'; finished?: string; reason?: string; dateTimeIncomplete?: boolean;
 };
 
 export const bundledStation: StationSnapshot = {
@@ -38,19 +58,51 @@ export function validObservation(obs: Observation): boolean {
   return depth !== null && depth >= 0 && [obs.temperature, obs.oxygen].every(v => !v.trim() || parseReading(v) !== null);
 }
 
-export function recordObservation(v: Visit): Visit | null {
-  const obs = v.observations[v.cursor];
-  if (!obs || !validObservation(obs)) return null;
-  const observations = v.observations.map((o, i) => i === v.cursor ? { ...o, recorded: true } : o);
-  return { ...v, observations, cursor: Math.min(v.cursor + 1, observations.length - 1),
-    lastScreen: v.cursor + 1 === observations.length ? 'review' : 'depth' };
+function resolvedAt(v: Visit, observation: Observation, advance: boolean) {
+  const observations = v.observations.map((o, i) => i === v.cursor ? observation : o);
+  return { ...v, observations,
+    cursor: advance ? Math.min(v.cursor + 1, observations.length - 1) : v.cursor,
+    lastScreen: advance && v.cursor + 1 === observations.length ? 'review' : 'depth',
+  } satisfies Visit;
 }
 
-export function finishVisit(v: Visit, status: 'complete' | 'partial', now: Date, reason?: string): Visit | null {
-  if (v.status !== 'draft' || (status === 'partial' && !reason?.trim())
-    || !v.observations.some(o => o.recorded)
-    || (status === 'complete' && v.observations.some(o => !o.recorded || !validObservation(o)))) return null;
-  return { ...v, status, finished: now.toISOString(), ...(reason ? { reason: reason.trim() } : {}) };
+export function recordObservation(v: Visit, advance = true): Visit | null {
+  const obs = v.observations[v.cursor];
+  if (!obs || !validObservation(obs) ||
+    (parseReading(obs.temperature) === null && parseReading(obs.oxygen) === null)) return null;
+  const { skipReason: _skip, ...measured } = obs;
+  return resolvedAt(v, { ...measured, recorded: true }, advance);
+}
+
+export function skipObservation(v: Visit, reason: SkipReason, advance = true): Visit | null {
+  const obs = v.observations[v.cursor];
+  if (!obs || obs.temperature.trim() || obs.oxygen.trim() || !validObservation(obs)) return null;
+  return resolvedAt(v, { ...obs, temperature: '', oxygen: '', recorded: true, skipReason: reason }, advance);
+}
+
+/** Explicit shortcut for the suggested depths below today's bottom. Never discards input or changes measured depths. */
+export function skipRemainingDeeper(v: Visit): Visit | null {
+  const bottom = parseReading(v.details.lakeDepth ?? '');
+  if (bottom === null || bottom < 0) return null;
+  const tail = v.observations.slice(v.cursor);
+  if (!tail.length || !tail.every(o => {
+    const d = parseReading(o.depth);
+    return d !== null && d > bottom && observationState(o) === 'unfinished' && !o.temperature.trim() && !o.oxygen.trim();
+  })) return null;
+  return { ...v, lastScreen: 'review', observations: [
+    ...v.observations.slice(0, v.cursor),
+    ...tail.map(o => ({ ...o, temperature: '', oxygen: '', recorded: true, skipReason: 'not-reached' as const })),
+  ] };
+}
+
+export function finishVisit(v: Visit, status: 'complete' | 'partial', now: Date, reason?: string, acceptUnknownTime = false): Visit | null {
+  const counts = summarizeObservations(v.observations);
+  const sampling = samplingTimeStatus(v.details);
+  if (v.status !== 'draft' || (status === 'partial' && !reason?.trim()) || !counts.measured
+    || (status === 'complete' && (counts.unfinished || v.observations.some(o => !validObservation(o))))
+    || sampling === 'invalid' || (sampling === 'missing' && !acceptUnknownTime)) return null;
+  return { ...v, status, finished: now.toISOString(), ...(reason ? { reason: reason.trim() } : {}),
+    ...(sampling === 'missing' ? { dateTimeIncomplete: true } : {}) };
 }
 
 export function fromLegacy(raw: unknown): Visit | null {
@@ -76,7 +128,9 @@ export function readVisit(payload: string): Visit {
     || !['draft', 'complete', 'partial'].includes(v.status) || !validVisitDetails(v.details)
     || !Array.isArray(v.observations) || !v.observations.length || v.observations.length > 300
     || !v.observations.every(o => o && isStr(o.depth, 32) && isStr(o.temperature, 32) && isStr(o.oxygen, 32)
-      && typeof o.recorded === 'boolean')
+      && typeof o.recorded === 'boolean' && (o.skipReason === undefined ||
+        ((o.skipReason === 'not-reached' || o.skipReason === 'not-measured') && o.recorded && !o.temperature.trim() && !o.oxygen.trim())))
+    || (v.dateTimeIncomplete !== undefined && typeof v.dateTimeIncomplete !== 'boolean')
     || !Number.isInteger(v.cursor) || !v.observations[v.cursor] || !Number.isInteger(v.section) || v.section < 0 || v.section > 2)
     throw new Error('Unreadable visit');
   return v;

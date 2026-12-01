@@ -1,16 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, AppState, BackHandler, Image, Keyboard, KeyboardAvoidingView, Linking, Platform,
-  Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { requireOptionalNativeModule } from 'expo';
 import { authorizationDiagnostic, demoSheetConfigId, sandboxFileId } from './src/google-sandbox-input';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
-import { parseReading } from './src/model';
-import { depthAxisTitle, profileAxisTitles, profileChart, type ProfileQuantity } from './src/profile-chart';
+import { VisitHistoryList, VisitProfileUI } from './src/VisitHistoryUI';
+import { VisitDetailsUI, VisitStepIndicator } from './src/VisitDetailsUI';
 import { loadLocalVisits, persistVisit, removeDraft, loadDelivery, pinDelivery, confirmDelivery, type Delivery, type LocalVisits } from './src/visit-storage';
-import { bundledStation, finishVisit, newVisit, newVisitId, recordObservation, sortedHistory, type Observation, type StationSnapshot, type Visit } from './src/visits';
+import { bundledStation, finishVisit, newVisit, newVisitId, recordObservation, sortedHistory, observationState, summarizeObservations, samplingTimeStatus, skipObservation, skipRemainingDeeper, skipReasonLabel, type SkipReason, type Observation, type StationSnapshot, type Visit } from './src/visits';
 import { googleResult, makeDemoPayload, parseSamples, samplesForLake, sheetStatus, type RemoteProfile } from './src/demo-exchange';
 import { StationPackSettings } from './src/StationPackSettings';
 import { loadLakeSetups, loadStationPack } from './src/station-pack-storage';
@@ -19,7 +19,7 @@ import { loadDemoSheet, loadVolunteerInitials, migrate, saveDemoSheet, saveVolun
 import { deviceLocation, type DeviceResult } from './src/device-location';
 import { distanceMetres, fixQuality, simulateFix } from './src/location-model';
 import organizationExample from './design/fixtures/test-wlcf-organization-pack.json';
-import { detailGroups, detailWarning, windArrow, optionsFor, secchiAverage, type DetailField, type DetailKey, type VisitDetails } from './src/visit-details';
+import { detailGroups, type DetailField } from './src/visit-details';
 
 const INK = '#102b38';
 const TEAL = '#005d58';
@@ -34,12 +34,32 @@ function Button({ title, action, icon, secondary = false, disabled = false }: {
   </Pressable>;
 }
 
-function Frame({ children, compact = false }: React.PropsWithChildren<{ compact?: boolean }>) {
+function BackLink({action, label = 'Back', danger = false}: {action: () => void; label?: string; danger?: boolean}) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={action} style={s.back}>
+    <Text style={[s.linkText,danger&&s.dangerText]}>{danger ? label : `‹  ${label}`}</Text>
+  </Pressable>;
+}
+
+function MenuRow({title, subtitle, icon, action, selected = false, disabled = false}: {
+  title: string; subtitle?: string; icon?: string; action: () => void; selected?: boolean; disabled?: boolean;
+}) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={subtitle ? `${title}, ${subtitle}` : title} accessibilityState={{selected,disabled}} disabled={disabled}
+    onPress={action} style={({pressed}) => [s.menuRow, selected && s.choiceSelected, (pressed||disabled) && s.dim]}>
+    {icon&&<Text importantForAccessibility="no" style={s.linkText}>{icon}</Text>}
+    <View style={s.menuCopy}><Text style={s.label}>{title}</Text>
+      {!!subtitle && <Text style={s.meta}>{subtitle}</Text>}</View>
+    <Text importantForAccessibility="no" style={s.linkText}>{selected ? '✓' : '›'}</Text>
+  </Pressable>;
+}
+
+function Frame({ children, compact = false, back, footer }: React.PropsWithChildren<{ compact?: boolean; back?: () => void; footer?: React.ReactNode }>) {
   return <SafeAreaView style={s.safe}>
     <KeyboardAvoidingView style={s.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.layout, compact && s.compact]}>
+        {back && <BackLink action={back} />}
         {children}
       </ScrollView>
+      {footer && <View style={s.footer}>{footer}</View>}
     </KeyboardAvoidingView>
   </SafeAreaView>;
 }
@@ -61,6 +81,7 @@ function GpsCheck({ back }: { back: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<DeviceResult | null>(null);
   const [settingsError, setSettingsError] = useState(false);
+  const [expanded,setExpanded] = useState(false);
 
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => {
@@ -83,7 +104,7 @@ function GpsCheck({ back }: { back: () => void }) {
     pending.current = controller;
     setBusy(true);
     setResult(null);
-    setSettingsError(false);
+    setSettingsError(false);setExpanded(false);
     let next: DeviceResult;
     try {
       next = await deviceLocation.check(controller.signal, () => {
@@ -110,16 +131,17 @@ function GpsCheck({ back }: { back: () => void }) {
       approximate: 'Approximate location only. Retry with precise permission or continue.',
       stale: 'This fix is no longer recent. Retry or continue.', invalid: 'No usable fix. Retry or continue.',
     })[fixQuality(fix, Date.now())] : 'Not checked yet.';
-  return <Frame>
+  return <Frame back={back}>
     <Text accessibilityRole="header" style={s.title}>Test GPS</Text>
-    <Text style={s.body}>Try outdoors from a safe place on shore. This screen does not use the demo station pin. Your real position is displayed briefly on this screen and is not saved or sent.</Text>
+    <Text style={s.body}>Try outdoors on shore. Your location is not saved or sent.</Text>
     <View style={s.card}>
+      {fix && <Text style={s.lead}>{fix.accuracy === null ? 'Accuracy unknown' : `±${fix.accuracy.toFixed(1)} m accuracy`}</Text>}
       <Text accessibilityLiveRegion="polite" style={s.body}>{message}</Text>
-      {fix && <>
+      {fix && <MenuRow title={expanded?'Hide fix details':'Show fix details'} action={()=>setExpanded(v=>!v)} />}
+      {fix && expanded && <>
         <Text style={s.data}>Permission: {fix.precision}</Text>
         <Text style={s.data}>Latitude: {fix.latitude}</Text>
         <Text style={s.data}>Longitude: {fix.longitude}</Text>
-        <Text style={s.data}>Phone-reported accuracy: {fix.accuracy === null ? 'unknown' : `${fix.accuracy.toFixed(1)} m`}</Text>
         <Text style={s.data}>Fix age: {Math.max(0, Math.floor((Date.now() - fix.timestamp) / 1000))} s when displayed</Text>
         <Text style={s.data}>Fix time: {new Date(fix.timestamp).toISOString()}</Text>
       </>}
@@ -129,7 +151,6 @@ function GpsCheck({ back }: { back: () => void }) {
     {result?.state === 'denied' && !result.canAskAgain &&
       <Button title="Open phone settings" action={() => void Linking.openSettings().catch(() => setSettingsError(true))} secondary />}
     {settingsError && <Text style={s.warning}>Open the phone Settings app to change location permission.</Text>}
-    <Button title="Back to diagnostics" action={back} secondary />
   </Frame>;
 }
 
@@ -159,9 +180,10 @@ const googleResults: Record<string, string> = {
   busy: 'A Google check is already running.',
 };
 
-function GoogleSandbox({ back, demoSheet, setDemoSheet, setups }: {
-  back: () => void; demoSheet: string | null; setDemoSheet: (id: string | null) => Promise<void>; setups: StationPack[];
+function GoogleSandbox({ back, demoSheet, setDemoSheet, setups, openDemo }: {
+  back: () => void; demoSheet: string | null; setDemoSheet: (id: string | null) => Promise<void>; setups: StationPack[]; openDemo: boolean;
 }) {
+  const [demoOpen,setDemoOpen]=useState(openDemo);
   const [link, setLink] = useState('');
   const [result, setResult] = useState('');
   const [mode, setMode] = useState<'account' | 'sheet' | 'lake'>('account');
@@ -217,101 +239,43 @@ function GoogleSandbox({ back, demoSheet, setDemoSheet, setups }: {
       {googleResults[result] ?? authorizationDiagnostic(result) ?? googleResults.unavailable}
     </Text> : null;
 
-  return <Frame>
-    <Text accessibilityRole="header" style={s.title}>Google connection</Text>
-    <Text style={s.body}>Verify that Google can authorize the app. Choose your test account in Google's prompt. No Sheet link is needed.</Text>
-    <Button title="Verify Google authorization" action={() => void connect('account')} disabled={busy || !module} />
-    {mode === 'account' && feedback}
-    {setups.length > 0 && <View style={s.card}>
-      <Text style={s.lead}>Lake setup Sheets</Text>
-      <Text style={s.body}>Checks access to the Sheet in that lake’s file without reading or writing cells.</Text>
+  return <Frame back={()=>{ if(!busy)back(); }}>
+    <Text accessibilityRole="header" style={s.title}>Google diagnostics</Text>
+    <View style={s.card}>
+      <Text accessibilityRole="header" style={s.lead}>Google sign-in</Text>
+      <Text style={s.body}>Choose your Google account. No Sheet needed.</Text>
+      <Button title="Verify Google authorization" action={() => void connect('account')} disabled={busy || !module} />
+      {mode === 'account' && feedback}
+      {!module && <Text style={s.meta}>Google testing is unavailable on this device.</Text>}
+    </View>
+    <View style={s.card}>
+      <Text accessibilityRole="header" style={s.lead}>Lake Sheet access</Text>
+      <Text style={s.body}>{setups.length?'Check access without reading or writing cells.':'Import a lake setup to see its Sheet here.'}</Text>
       {setups.map(p => p.schemaVersion === 3 && <View key={stationPackKey(p)}>
-        <Button title={`Check ${p.lake.name} Sheet · ${p.organization.displayName}`} secondary disabled={busy || !module}
+        <MenuRow title={p.lake.name} subtitle="Check Sheet access" disabled={busy || !module}
           action={() => void connect('lake', {id:p.demoSheet, key:stationPackKey(p)})} />
         {mode === 'lake' && checkedLake === stationPackKey(p) && feedback}
       </View>)}
-    </View>}
-    <Text style={s.body}>Use a private demo Sheet, never a live workbook. The access check does not read or write cells; sending is a separate action on a saved Demo Lake visit.</Text>
-    <Text style={s.label}>Sandbox Sheet link, ID, or test JSON</Text>
-    {demoSheet && <Text style={s.status}>Demo Sheet configured on this phone.</Text>}
-    <TextInput accessibilityLabel="Sandbox Sheet link, ID, or test JSON" value={link} maxLength={2048} multiline
-      autoCapitalize="none" autoCorrect={false} editable={!busy} style={[s.input, s.configInput]}
-      onChangeText={text => { setLink(text); if (mode === 'sheet') setResult(''); }} />
-    <Button title="Check sandbox Sheet access"
-      action={() => void connect('sheet')} disabled={busy || !module} />
-    {mode === 'sheet' && feedback}
-    {link.trim() && <Button title="Save demo Sheet on this phone" secondary
-      action={() => void saveConfig()} disabled={busy} />}
-    {demoSheet && <Button title="Forget saved demo Sheet" secondary action={() => void saveConfig(true)} disabled={busy} />}
-    <Button title="Back to diagnostics" action={back} secondary disabled={busy} />
-  </Frame>;
-}
-
-function DetailFieldInput({ field, value, edit, disabled, fieldOptions }: {
-  field: DetailField; value: string; edit: (value: string) => void; disabled: boolean; fieldOptions?: unknown;
-}) {
-  const options = 'optionKey' in field ? optionsFor(field.key, fieldOptions) : null;
-  const [expanded, setExpanded] = useState(false);
-  const [custom, setCustom] = useState(!!options && value !== '' && !options.includes(value));
-  const hint = ['secchiReported', 'ysiBarometerUnit'].includes(field.key) && 'hint' in field ? field.hint : '';
-  const direction = (label: string) => field.key === 'windDirection' ? windArrow(label) : undefined;
-  const warning = detailWarning(field, value);
-  return <View style={s.detailField}>
-    <Text style={s.label}>{field.label}</Text>
-    {hint !== '' && <Text style={s.body}>{hint}</Text>}
-    {options && <>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${field.label}: ${value || 'Not recorded'}`}
-        accessibilityState={{ expanded, disabled }} disabled={disabled} onPress={() => setExpanded(v => !v)}
-        style={[s.button, s.secondary, disabled && s.dim]}>
-        <Text style={[s.buttonText, s.secondaryText]}>{direction(value) ? `${direction(value)}  ` : ''}{value || 'Not recorded'} {expanded ? '▴' : '▾'}</Text>
-      </Pressable>
-      {expanded && <View style={s.detailField}>
-        {['', ...options].map(option => <Pressable key={option} accessibilityRole="button"
-          accessibilityLabel={option || 'Not recorded'} accessibilityState={{ selected: option === value, disabled }} disabled={disabled}
-          style={[s.button, s.secondary, direction(option) && s.iconButton, option === value && s.choiceSelected]}
-          onPress={() => { setCustom(false); setExpanded(false); edit(option); }}>
-          {direction(option) && <Text accessible={false} importantForAccessibility="no" style={[s.buttonIcon, s.secondaryText]}>{direction(option)}</Text>}
-          <Text style={[s.buttonText, s.secondaryText, direction(option) && s.iconButtonText]}>{option || 'Not recorded'}</Text>
-        </Pressable>)}
-        {'allowCustom' in field && <Button title="Other: enter observation" secondary disabled={disabled}
-          action={() => { setExpanded(false); setCustom(true); }} />}
-      </View>}
-    </>}
-    {(!options || custom) && <TextInput accessibilityLabel={options ? `${field.label}, custom observation` : field.label}
-      value={value} maxLength={256} editable={!disabled} autoCorrect={false}
-      keyboardType={'kind' in field ? (Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric') : 'default'}
-      onChangeText={edit} style={s.input} />}
-    {warning && <Text style={s.warning}>{warning}</Text>}
-  </View>;
-}
-
-function Details({ draft, navigate, edit, saveText, retry, busy, pause, stationHelp }: {
-  draft: Visit; navigate: (change: Partial<Visit>) => void;
-  edit: (key: DetailKey, value: string) => void; saveText: string; retry: () => void;
-  busy: boolean; pause: () => void; stationHelp: () => void;
-}) {
-  const { section, details, station, source } = draft;
-  const average = secchiAverage(details);
-  const water = [...detailGroups[2].fields, detailGroups[0].fields.find(f => f.key === 'hours')!];
-  const conditions = [...detailGroups[0].fields.filter(f => f.key === 'date' || f.key === 'time' || f.key === 'initials'), ...detailGroups[1].fields];
-  return <Frame key={section}>
-    <Text accessibilityRole="header" style={s.title}>Visit details</Text>
-    <Text style={s.meta}>{station.lake} · {station.name}</Text>
-    {source === 'paper' && <Text style={s.meta}>From paper · Use the original date and time</Text>}
-    <SaveFeedback text={saveText === 'Saved on this phone' ? '' : saveText} retry={retry} busy={busy} />
-    {section === 0 && source === 'field' && <Button secondary title="Directions & station" icon="↗" action={stationHelp} disabled={busy} />}
-    <Text accessibilityRole="header" style={s.lead}>{section === 0 ? 'Conditions' : 'Water & instrument'}</Text>
-    <View style={s.card}>
-      {(section === 0 ? conditions : water).map(field => <DetailFieldInput key={field.key} field={field} value={details[field.key] ?? ''}
-        edit={value => edit(field.key, value)} disabled={busy} fieldOptions={station.fieldOptions} />)}
-      {section === 1 && average !== null && <Text style={s.status}>Calculated Secchi average: {average} m</Text>}
     </View>
-    {section === 0 ? <Button title="Continue to water details" disabled={busy} action={() => navigate({ section: 1 })} />
-      : <Button title="Start depth readings" disabled={busy} action={() => navigate({ lastScreen: 'depth' })} />}
-    {section > 0 && <Button title="Back to conditions" secondary disabled={busy} action={() => navigate({ section: 0 })} />}
-    <Button title="Pause visit" action={pause} secondary disabled={busy} />
+    <View style={s.card}>
+      <Text accessibilityRole="header" style={s.lead}>Demo Sheet setup</Text>
+      <Text style={s.body}>Use a private test Sheet, never a live workbook. A check doesn’t send data.</Text>
+      {!demoOpen && <MenuRow title={demoSheet?'Manage saved demo Sheet':'Set up demo Sheet'} action={()=>setDemoOpen(true)} />}
+      {demoOpen && <>
+        <Text style={s.label}>Sheet link, file ID, or test JSON</Text>
+        {demoSheet && <Text style={s.status}>Demo Sheet saved on this phone</Text>}
+        <TextInput accessibilityLabel="Sandbox Sheet link, ID, or test JSON" value={link} maxLength={2048} multiline
+          autoCapitalize="none" autoCorrect={false} editable={!busy} style={[s.input, s.configInput]}
+          onChangeText={text => { setLink(text); if (mode === 'sheet') setResult(''); }} />
+        {link.trim() && <Button title="Save demo Sheet on this phone" action={() => void saveConfig()} disabled={busy} />}
+        <Button title="Check sandbox Sheet access" secondary action={() => void connect('sheet')} disabled={busy || !module || (!link.trim() && !demoSheet)} />
+        {mode === 'sheet' && feedback}
+        {demoSheet && <Button title="Forget saved demo Sheet" secondary action={() => void saveConfig(true)} disabled={busy} />}
+      </>}
+    </View>
   </Frame>;
 }
+
 function SaveFeedback({ text, retry, busy }: { text: string; retry: () => void; busy: boolean }) {
   if (!text) return null;
   return <><Text accessibilityLiveRegion="polite" style={text.startsWith('Could not') ? s.warning : s.status}>{text}</Text>
@@ -338,19 +302,18 @@ function AppSetup({ initial, save, back }: { initial: string; save: (value: stri
       setBusy(false);
     }
   }
-  return <Frame>
-    <Text accessibilityRole="header" style={s.title}>App setup</Text>
-    <Text style={s.body}>Set volunteer initials once for new visits. This stays on this phone. Changing it does not edit existing visits. Use made-up initials for the demo.</Text>
+  return <Frame back={()=>{if(!busy)back();}}>
+    <Text accessibilityRole="header" style={s.title}>Volunteer initials</Text>
+    <Text style={s.body}>New visits use these initials. Existing visits stay unchanged. Use made-up initials for testing.</Text>
     <Text style={s.label}>Volunteer initials</Text>
     <TextInput accessibilityLabel="Volunteer initials" value={value} maxLength={24} autoCapitalize="characters"
       autoCorrect={false} editable={!busy} onChangeText={setValue} style={s.input} />
     {failed && <Text accessibilityLiveRegion="polite" style={s.warning}>Could not save initials. Use up to 24 characters and try again.</Text>}
-    <Button title="Save app setup" action={() => void commit()} disabled={busy} />
-    <Button title="Back without saving" action={back} secondary disabled={busy} />
+    <Button title="Save initials" action={() => void commit()} disabled={busy} />
   </Frame>;
 }
 
-type Screen = 'home' | 'lake' | 'history' | 'details' | 'depth' | 'review' | 'partial' | 'saved' | 'profile' | 'lookup' | 'station' | 'settings' | 'diagnostics' | 'gps' | 'google' | 'setup' | 'packs';
+type Screen = 'home' | 'lake' | 'history' | 'details' | 'depth' | 'review' | 'partial' | 'saved' | 'profile' | 'lookup' | 'station' | 'settings' | 'diagnostics' | 'gps' | 'google' | 'setup' | 'packs' | 'discard';
 const numberKeyboard = Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric';
 const visitLakeKey = (station: StationSnapshot) => station.lakeSetupKey ?? `legacy:${station.lake}`;
 const makeStations = (packs: StationPack[]): StationSnapshot[] => [
@@ -364,64 +327,6 @@ const makeStations = (packs: StationPack[]): StationSnapshot[] => [
     ...(active.schemaVersion === 3 ? {lakeSetupKey: stationPackKey(active)} : {}),
   }))),
 ];
-
-function RemoteChart({ rows }: { rows: Observation[] }) {
-  const [quantity, setQuantity] = useState<ProfileQuantity>('temperature');
-  const { fontScale } = useWindowDimensions();
-  const chart = profileChart(rows, quantity);
-  const tickOffset = 10 * Math.min(fontScale, 1.6);
-  return <>
-    {(['temperature', 'oxygen'] as const).map(key =>
-      <Button key={key} title={`${profileAxisTitles[key]}${quantity === key ? ' · selected' : ''}`}
-        secondary={quantity !== key} action={() => setQuantity(key)} />)}
-    {chart ? <View style={s.card} accessible accessibilityLabel={
-      `${profileAxisTitles[quantity]} by depth in metres. ${chart.count} samples. Surface at the top. Exact readings are below.`
-    }>
-      <Text style={s.label}>{depthAxisTitle} ↓</Text>
-      <View style={s.chartLayout}>
-        <View style={{ width: Math.min(75, 44 * fontScale), height: 180 }}>
-          {chart.depthTicks.map(tick => <Text key={tick.label} numberOfLines={1} adjustsFontSizeToFit
-            maxFontSizeMultiplier={1.6}
-            style={[s.chartTick, s.depthTick, { top: `${tick.position}%`, marginTop: -tickOffset }]}>{tick.label}</Text>)}
-        </View>
-        <View style={s.chartColumn}>
-          <View style={s.chart}>
-            {chart.depthTicks.map(tick => <View key={tick.label} style={[s.gridLine, { top: `${tick.position}%` }]} />)}
-            {chart.measurementTicks.map(tick => <View key={tick.label}
-              style={[s.chartTickMark, { left: `${tick.position}%` }]} />)}
-            {chart.points.map(p => <View key={p.key} style={[s.dot, p.count > 1 && s.ring, {
-              left: `${p.left}%`, top: `${p.top}%`
-            }]} />)}
-          </View>
-          <View style={{ height: 20 * Math.min(fontScale, 1.6) + 5 }}>
-            {chart.measurementTicks.map(tick => <Text key={tick.label} numberOfLines={1} adjustsFontSizeToFit
-              maxFontSizeMultiplier={1.6}
-              style={[s.chartTick, s.measurementTick, { left: `${tick.position - 14}%` }]}>{tick.label}</Text>)}
-          </View>
-        </View>
-      </View>
-      <Text style={[s.label, s.chartXAxis]}>{profileAxisTitles[quantity]}</Text>
-      {chart.points.some(point => point.count > 1) && <Text style={s.meta}>Ring = overlapping readings.</Text>}
-    </View> : <Text style={s.body}>No measurements for this view. See the exact table below.</Text>}
-  </>;
-}
-
-function ReadingTable({ observations }: { observations: Observation[] }) {
-  const seen = new Map<number | string,number>();
-  return <View style={s.card}>
-    <Text accessibilityRole="header" style={s.lead}>Readings table</Text>
-    {observations.map((o,i) => {
-      const key = parseReading(o.depth) ?? o.depth;
-      const times = (seen.get(key) ?? 0) + 1;
-      seen.set(key,times);
-      return <View key={i} style={s.detailField} accessible accessibilityLabel={`${o.depth || 'Unknown'} metres${times > 1 ? ', repeat ' + times : ''}. Temperature ${o.temperature || 'not measured'}. Oxygen ${o.oxygen || 'not measured'}.`}>
-        <Text style={s.label}>{o.depth || 'Unknown'} m{times > 1 ? ` · repeat ${times}` : ''}</Text>
-        <Text style={s.body}>{o.temperature ? `${o.temperature} °C` : 'Temperature not measured'} · {o.oxygen ? `${o.oxygen} mg/L` : 'Oxygen not measured'}</Text>
-      </View>;
-    })}
-    {observations.length === 0 && <Text style={s.body}>No readings.</Text>}
-  </View>;
-}
 
 function SendDemo({ visit, db, file, openSettings }: { visit: Visit; db: SQLiteDatabase; file: string | null; openSettings: () => void }) {
   const [delivery,setDelivery] = useState<Delivery | null>(null);
@@ -499,11 +404,16 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   const [screen,setScreen] = useState<Screen>('home');
   const [mode,setMode] = useState<'field'|'paper'|'history'>('field');
   const [lake,setLake] = useState('');
-  const [choice,setChoice] = useState<StationSnapshot | null>(null);
-  const [stationReturn,setStationReturn] = useState<'lake'|'details'>('lake');
   const [googleReturn,setGoogleReturn] = useState<'diagnostics'|'profile'|'lake'>('diagnostics');
   const [partialReason,setPartialReason] = useState('');
+  const [reasonChoice,setReasonChoice] = useState('');
+  const [acceptUnknown,setAcceptUnknown] = useState(false);
+  const [discardReturn,setDiscardReturn] = useState<Screen>('home');
+  const [lookupReturn,setLookupReturn] = useState<'depth'|'review'>('depth');
+  const correction = useRef<{ cursor: number; returnTo: 'depth'|'review' } | null>(null);
   const [defer,setDefer] = useState(false);
+  const [stationExtras,setStationExtras] = useState(false);
+  const [skipOpen,setSkipOpen] = useState(false);
   const [sim,setSim] = useState<'none'|'good'|'weak'|'unavailable'>('none');
   const current = useRef(draft);
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
@@ -543,35 +453,67 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   }
   function pause() { nav({},'home'); }
   function begin(next: 'field'|'paper'|'history') {
-    setMode(next);setLake('');setChoice(null);setSampleFeedback('');setScreen('lake');
+    setAcceptUnknown(false);correction.current=null;setMode(next);setLake('');setSampleFeedback('');setScreen('lake');
   }
-  function makeVisit() {
-    if (!choice || current.current || mode === 'history') return;
-    void change(newVisit(newVisitId(), choice, mode, initials, new Date()), () => setScreen('details'));
+  function makeVisit(station: StationSnapshot) {
+    if (!station || current.current || mode === 'history') return;
+    void change(newVisit(newVisitId(), station, mode, initials, new Date()), () => setScreen('details'));
   }
   function saveFinished(partial: boolean) {
     const v = current.current;
     if (!v) return;
-    const next = finishVisit(v,partial?'partial':'complete',new Date(),partial?partialReason:undefined);
-    if (!next) { setWarning(partial?'Record at least one depth and add a short reason.':'Save each depth or finish with a partial visit.'); return; }
+    const next = finishVisit(v,partial?'partial':'complete',new Date(),partial?(reasonChoice==='Other'?partialReason:reasonChoice):undefined,acceptUnknown);
+    if (!next) { setWarning('Check the sampling date and time and record at least one measurement before saving.'); return; }
     void change(next, () => {
-      setHistory(h=>[...h,next]);setProfile({v:next,remote:false});setCurrent(null);setScreen('saved');
+      setHistory(h=>[...h,next]);setProfile({v:next,remote:false});setCurrent(null);correction.current=null;setScreen('saved');
     });
   }
   function typeReading(key: 'depth'|'temperature'|'oxygen', value: string) {
     const v=current.current; if(!v)return;
-    patch({observations:v.observations.map((o,i)=>i===v.cursor?{...o,[key]:value,recorded:false}:o)});
+    patch({observations:v.observations.map((o,i)=>{if(i!==v.cursor)return o;const {skipReason:_skip,...input}=o;return {...input,[key]:value,recorded:false};})});
+  }
+  function applyReading(next: Visit) {
+    const edit = correction.current;
+    Keyboard.dismiss();
+    const destination = edit?.returnTo ?? next.lastScreen;
+    const target = edit ? {...next,cursor:edit.cursor,lastScreen:destination} : next;
+    void change(target, () => { correction.current=null;setToolsOpen(false);setSkipOpen(false);setScreen(destination); });
   }
   function advanceReading() {
     const v=current.current; if(!v)return;
-    const next = recordObservation(v);
-    if (!next) { setWarning('Enter a non-negative depth and numbers for measurements. Unmeasured fields may stay blank.');return; }
-    Keyboard.dismiss();
-    void change(next, () => { setToolsOpen(false);setScreen(next.lastScreen); });
+    const next = recordObservation(v,!correction.current);
+    if (!next) { setWarning('Enter at least one valid measurement, or choose Skip this depth.');return; }
+    applyReading(next);
+  }
+  function skipCurrent(reason: SkipReason) {
+    const v=current.current; if(!v)return;
+    const next=skipObservation(v,reason,!correction.current);
+    if (!next) {setWarning('Clear any entered measurements and check the depth before skipping.');return;}
+    applyReading(next);
+  }
+  function openLookup(from: 'depth'|'review') { setLookupReturn(from);setScreen('lookup'); }
+  function discardPreview(from: Screen) {setDiscardReturn(from);setWarning('');setScreen('discard');}
+  async function discardDraft() {
+    const v=current.current;
+    if(!v || transition.current)return;
+    transition.current=true;setBusy(true);setWarning('');
+    try {
+      await queue.current;
+      await removeDraft(db,v.id);
+      correction.current=null;setCurrent(null);setToolsOpen(false);setSave('idle');setScreen('home');
+    } catch {
+      setWarning('Could not discard the draft. It is still on this phone. Try again or keep editing.');
+    } finally { transition.current=false;setBusy(false); }
   }
   async function deferVisit() {
     const v=current.current; if(transition.current)return;
-    if(v?.observations.some(o=>o.recorded || o.temperature || o.oxygen)){ setWarning('This visit already has input. Pause or finish partial to keep it.');return; }
+    if(v){
+      const defaults=newVisit(v.id,v.station,v.source,initials,new Date(v.created)).details;
+      const edited=Object.entries(v.details).some(([key,value])=>!!value?.trim() && defaults[key as keyof typeof defaults]!==value);
+      if(edited||v.location!=='none'||v.observations.some((o,i)=>o.recorded||o.temperature||o.oxygen||o.depth!==String(v.station.depths[i]))){
+        setWarning('This visit has input. Pause to keep it, or discard it explicitly from Home.');return;
+      }
+    }
     transition.current=true;setBusy(true);
     try { if(v){await queue.current;await removeDraft(db,v.id);setCurrent(null);}setSave('idle');setScreen('home'); }
     catch {setWarning('Could not defer. The draft was kept.');}
@@ -596,11 +538,17 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   function openGoogle(origin: 'diagnostics'|'profile'|'lake') { setGoogleReturn(origin);setScreen('google'); }
   const safeReturn = () => {
     if(busy || sampleBusy)return;
-    if(['details','depth','review','lookup','partial'].includes(screen)){pause();return;}
-    if(screen==='station'){setScreen(stationReturn);return;}
+    if(screen==='discard'){setWarning('');setScreen(discardReturn);return;}
+    if(screen==='lookup'){setScreen(lookupReturn);return;}
+    if(screen==='partial'){setScreen('review');return;}
+    if(screen==='review' && draft){nav({lastScreen:'depth'},'depth');return;}
+    if(screen==='depth' && draft && !correction.current){nav({lastScreen:'details',section:1},'details');return;}
+    if(screen==='details' && draft?.section){nav({section:0},'details');return;}
+    if(['details','depth'].includes(screen)){pause();return;}
+    if(screen==='station'){setScreen('details');return;}
     if(screen==='gps'){setScreen('diagnostics');return;}
     if(screen==='google'){setScreen(googleReturn);return;}
-    if(screen==='profile' && profile?.remote){setScreen('history');return;}
+    if(screen==='profile'){if(profile){setLake(visitLakeKey(profile.v.station));setMode('history');}setScreen('history');return;}
     if(screen==='history'){setSampleFeedback('');setScreen('lake');return;}
     if(['diagnostics','setup','packs'].includes(screen)){setScreen('settings');return;}
     setScreen('home');
@@ -609,7 +557,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     const sub=BackHandler.addEventListener('hardwareBackPress',()=>{
       if(screen==='home')return false;
       // The Google and pack screens control their own boundaries around in-flight work.
-      if(screen==='google'||screen==='packs'||screen==='profile')return true;
+      if(screen==='google'||screen==='packs')return true;
       safeReturn();return true;
     });
     return ()=>sub.remove();
@@ -622,12 +570,19 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   const renderHeading=(title:string)=> <><Text accessibilityRole="header" style={s.title}>{title}</Text>
     {draft && <Text style={s.body}>{draft.station.lake} · {draft.station.name}{draft.source==='paper'?' · From paper':''}</Text>}</>;
 
-  if(screen==='settings')return <Frame>
-    <Text accessibilityRole="header" style={s.title}>Settings & diagnostics</Text>
-    <Button title="Lake data · Import JSON" action={()=>setScreen('packs')} />
-    <Button title="Volunteer initials" action={()=>setScreen('setup')} secondary />
-    <Button title="Diagnostics" action={()=>setScreen('diagnostics')} secondary />
-    <Button title="Back to Home" action={()=>setScreen('home')} secondary />
+  if(screen==='discard'&&draft)return <Frame back={safeReturn}>
+    {renderHeading('Discard unfinished visit?')}
+    <Text style={s.body}>This permanently removes this draft and its readings from this phone. Past visits won’t change.</Text>
+    <Button title="Keep draft" action={safeReturn} disabled={busy} />
+    <Button title="Discard draft" action={()=>void discardDraft()} secondary disabled={busy} />
+    {!!warning && <Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
+  </Frame>;
+
+  if(screen==='settings')return <Frame back={safeReturn}>
+    <Text accessibilityRole="header" style={s.title}>Settings</Text>
+    <MenuRow title="Lake data" subtitle="Manage lakes available offline" action={()=>setScreen('packs')} />
+    <MenuRow title="Volunteer initials" subtitle={initials||'Not set'} action={()=>setScreen('setup')} />
+    <MenuRow title="Diagnostics" subtitle="Check GPS and Google access" action={()=>setScreen('diagnostics')} />
   </Frame>;
   if(screen==='packs')return <SafeAreaView style={s.safe}><StationPackSettings db={db} activePack={activePack} setups={setups} onChanged={pack=>{
     setActivePack(pack);setPackWarning(false);
@@ -638,137 +593,134 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     }
   }} onBack={()=>setScreen('settings')} /></SafeAreaView>;
   if(screen==='setup')return <AppSetup initial={initials} back={()=>setScreen('settings')} save={async value=>{await saveVolunteerInitials(db,value);setInitials(value);}} />;
-  if(screen==='diagnostics')return <Frame>
+  if(screen==='diagnostics')return <Frame back={safeReturn}>
     <Text accessibilityRole="header" style={s.title}>Diagnostics</Text>
     <Text style={s.body}>Optional checks on shore. You don’t need these to record a visit.</Text>
-    <Button title="Test GPS" action={()=>setScreen('gps')} />
-    <Button title="Test Google connection" action={()=>openGoogle('diagnostics')} secondary />
-    <Button title="Back to Settings" action={()=>setScreen('settings')} secondary />
+    <MenuRow title="Test GPS" subtitle="Check accuracy and permission" action={()=>setScreen('gps')} />
+    <MenuRow title="Test Google connection" subtitle="Check sign-in and Sheet access" action={()=>openGoogle('diagnostics')} />
   </Frame>;
   if(screen==='gps')return <GpsCheck back={()=>setScreen('diagnostics')} />;
-  if(screen==='google')return <GoogleSandbox back={()=>setScreen(googleReturn)} demoSheet={demoSheet} setups={setups} setDemoSheet={async id=>{
+  if(screen==='google')return <GoogleSandbox openDemo={googleReturn!=='diagnostics'} back={()=>setScreen(googleReturn)} demoSheet={demoSheet} setups={setups} setDemoSheet={async id=>{
     await saveDemoSheet(db,id);setDemoSheet(id);setSamples([]);setSampleFeedback('');
   }} />;
 
   if(screen==='home'){
-    const brand=activePack?.branding?.logo??(!activePack?organizationExample.branding.logo:undefined);
+    const branding = activePack && activePack.schemaVersion !== 3 ? activePack : organizationExample;
+    const brand=branding.branding?.logo;
     return <Frame>
-      <BrandHeader logo={brand?.base64} name={activePack?.organization.displayName ?? 'Whistler Lakes Conservation Foundation'} />
+      <BrandHeader logo={brand?.base64} name={branding.organization.displayName} />
       {packWarning && <Text style={s.warning}>Some imported lake data could not be loaded. The built-in demo is available; check Settings.</Text>}
       {draft && <View style={[s.card, s.resumeCard]}>
         <Text accessibilityRole="header" style={s.lead}>Visit in progress</Text>
         <Text style={s.meta}>{draft.station.lake} · {draft.details.date||'No date yet'}</Text>
         <Text style={s.meta}>{draft.lastScreen==='depth'?`Next: ${draft.observations[draft.cursor].depth||'unspecified'} m`:draft.lastScreen==='review'?'Ready to review':'Visit details'}{draft.source==='paper'?' · From paper':''}</Text>
-        <Button title="Resume visit" icon="▶" action={()=>setScreen(draft.lastScreen)} />
+        <Button title="Resume visit" icon="›" action={()=>setScreen(draft.lastScreen)} />
+        <BackLink label="Discard unfinished visit" danger action={()=>discardPreview('home')} />
       </View>}
-      <Button title="New visit" icon="+" action={()=>begin('field')} disabled={!!draft} secondary={!!draft} />
-      <Button title="Past visits" icon="◷" action={()=>begin('history')} secondary />
-      <Button title="Enter from paper" icon="▤" action={()=>begin('paper')} disabled={!!draft} secondary />
-      {draft && <Text style={s.meta}>One draft at a time.</Text>}
-      <Button title="Settings & diagnostics" icon="⚙" action={()=>setScreen('settings')} secondary />
+      {!draft && <Button title="New visit" icon="+" action={()=>begin('field')} />}
+      <MenuRow title="Past visits" icon="◷" action={()=>begin('history')} />
+      {!draft && <MenuRow title="Enter from paper" icon="▤" action={()=>begin('paper')} />}
+      <MenuRow title="Settings & diagnostics" icon="≡" action={()=>setScreen('settings')} />
     </Frame>;
   }
   if(screen==='lake'){
     const sources = mode === 'history' ? [...samples.map(s=>s.visit.station), ...history.map(v=>v.station), ...stations] : stations;
     const lakes = Array.from(new Map(sources.map(st=>[visitLakeKey(st), st])).entries());
     const options=stations.filter(st=>visitLakeKey(st)===lake);
-    return <Frame>
+    return <Frame back={safeReturn}>
       <Text accessibilityRole="header" style={s.title}>Choose a lake</Text>
       <Text style={s.body}>{mode==='paper'?'From paper':mode==='history'?'Past visits':'New visit'} · Available offline</Text>
-      {lakes.map(([key,st])=><Button key={key}
-        title={lakes.filter(([,item])=>item.lake===st.lake).length>1 ? `${st.lake} · ${st.lakeSetupKey ? st.organization : 'Earlier setup or demo'}` : st.lake}
-        secondary={key!==lake} disabled={busy||sampleBusy} action={()=>{
-        setLake(key);
-        if(mode==='history'){setSampleFeedback('');setScreen('history');}
-        else {const possible=stations.filter(item=>visitLakeKey(item)===key);setChoice(possible.length===1?possible[0]:null);}
-      }} />)}
+      {lakes.map(([key,st])=>{
+        const available=stations.filter(item=>visitLakeKey(item)===key);
+        const title=lakes.filter(([,item])=>item.lake===st.lake).length>1 ? `${st.lake} · ${st.organization}` : st.lake;
+        const stationText=available.length===1 ? available[0].name : `${available.length} stations`;
+        return <MenuRow key={key} title={title} subtitle={mode==='history' ? (st.bundledDemo?'Training':undefined) : `${stationText} · Training`}
+          selected={key===lake} disabled={busy||sampleBusy} action={()=>{
+            setLake(key);
+            if(mode==='history'){setSampleFeedback('');setScreen('history');}
+            else if(available.length===1)makeVisit(available[0]);
+          }} />;
+      })}
       {mode!=='history' && options.length>1 && <View style={s.card}><Text style={s.lead}>Choose a station</Text>
-        {options.map(st=><Button key={st.packId+st.id} title={st.name} secondary={!choice || choice.id!==st.id || choice.packId!==st.packId} action={()=>setChoice(st)} disabled={busy} />)}
+        {options.map(st=><MenuRow key={st.packId+st.id} title={st.name} subtitle={st.accessMode} action={()=>makeVisit(st)} disabled={busy} />)}
       </View>}
-      {choice && mode!=='history' && <>
-        <Text style={s.body}>Station: {choice.name} · Pack revision {choice.packRevision}</Text>
-        <Button title={`Use ${choice.name}`} action={makeVisit} disabled={busy} />
-        {mode==='field' && <Button title="Directions & station" secondary disabled={busy} action={()=>{setDefer(false);setWarning('');setStationReturn('lake');setScreen('station');}} />}
-        {report}
-      </>}
+      {mode!=='history' && report}
       {mode==='history' && <>
         {googleSandbox && (demoSheet
           ? <Button title={sampleBusy?'Loading samples…':(setups.length ? 'Load standalone demo Sheet samples' : 'Load samples from demo Sheet')} action={()=>void getSamples()} secondary disabled={sampleBusy} />
           : <Button title="Set up demo Sheet samples" action={()=>openGoogle('lake')} secondary />)}
         <Text accessibilityLiveRegion="polite" style={s.body}>{sampleFeedback}</Text>
       </>}
-      <Button title="Back to Home" action={()=>setScreen('home')} secondary disabled={busy||sampleBusy} />
     </Frame>;
   }
   if(screen==='history'){
     const localRows=sortedHistory(history.filter(v=>visitLakeKey(v.station)===lake));
     const remoteRows=sortedHistory((lakeSetup ? lakeSamples[lake] ?? [] : samples).map(a=>a.visit).filter(v=>visitLakeKey(v.station)===lake));
-    return <Frame>
+    return <Frame back={safeReturn}>
       <Text accessibilityRole="header" style={s.title}>Past visits</Text><Text style={s.lead}>{lakeName}</Text>
       {lakeSetup && googleSandbox && <><Button title={sampleBusy?'Loading samples…':'Load samples from this lake’s Sheet'} secondary disabled={sampleBusy} action={()=>void getSamples(lakeSetup)} />
         <Text accessibilityLiveRegion="polite" style={s.body}>{sampleFeedback}</Text></>}
-      <Text style={s.label}>Saved on this phone</Text>
-      {!localRows.length && <Text style={s.body}>No visits saved for this lake yet.</Text>}
-      {localRows.map(v=><Button key={v.id} title={`${v.details.date||'Date not recorded'} · ${v.station.name}${v.status==='partial'?' · Partial':''}${v.source==='paper'?' · From paper':''}`} secondary action={()=>showLocal(v)} />)}
-      {!!remoteRows.length && <><Text style={s.label}>Samples from demo Sheet</Text>
-        {remoteRows.map(v=><Button key={v.id} title={`${v.details.date||'Date not recorded'} · ${v.station.name} · Sample`} secondary action={()=>showRemote(v)} />)}
-      </>}
-      <Button title="Back to lake list" action={()=>{setSampleFeedback('');setScreen('lake');}} secondary disabled={sampleBusy} />
+      <VisitHistoryList localRows={localRows} remoteRows={remoteRows} onLocal={showLocal} onRemote={showRemote} />
     </Frame>;
   }
-  if(screen==='saved'&&profile)return <Frame>
+  if(screen==='saved'&&profile)return <Frame back={safeReturn}>
     <Text accessibilityRole="header" style={s.title}>{profile.v.status==='partial'?'Partial visit saved':'Visit saved'}</Text>
-    <Text style={s.body}>Saved on this phone. Nothing has been sent.</Text>
+    <Text style={s.lead}>{profile.v.station.lake}</Text>
+    <Text style={s.body}>{profile.v.details.date || 'Date unknown'}{profile.v.details.time ? ` · ${profile.v.details.time}` : ' · Time unknown'}</Text>
+    <Text style={s.status}>Saved on this phone · Not sent</Text>
     <Button title="View saved visit" action={()=>setScreen('profile')} />
     <Button title="Return home" secondary action={()=>setScreen('home')} />
   </Frame>;
   if(screen==='profile'&&profile){
     const v=profile.v;
-    const rows=v.observations.filter(o=>o.recorded);
-    return <Frame>
+    return <Frame back={safeReturn}>
       <Text accessibilityRole="header" style={s.title}>Depth profile</Text>
-      <Text style={s.lead}>{v.station.lake} · {v.station.name}</Text>
-      <Text style={s.body}>{v.details.date||'Date not recorded'} {v.details.time||''} · {profile.remote?'Sample from demo Sheet · Read only':'Saved on this phone'}{v.status==='partial'?' · Partial':''}{v.source==='paper'?' · From paper':''}</Text>
-      <RemoteChart rows={rows} />
-      <ReadingTable observations={rows} />
+      <VisitProfileUI visit={v} remote={profile.remote} />
       {!profile.remote && <View style={s.card}>
         <Text accessibilityRole="header" style={s.lead}>Visit details</Text>
         {detailGroups.flatMap<DetailField>(g=>g.fields).filter(f=>v.details[f.key]?.trim()).map(f=><Text key={f.key} style={s.body}>{f.label}: {v.details[f.key]}</Text>)}
         {!!v.reason&&<Text style={s.body}>Partial reason: {v.reason}</Text>}
       </View>}
       {!profile.remote && <SendDemo key={v.id} visit={v} db={db} file={demoSheet} openSettings={()=>openGoogle('profile')} />}
-      <Button title="Back to past visits" secondary action={()=>{setLake(visitLakeKey(v.station));setSampleFeedback('');setMode('history');setScreen('history');}} />
       <Button title="Return home" secondary action={()=>setScreen('home')} />
     </Frame>;
   }
   if(screen==='station'){
-    const station = draft?.station??choice;
-    if(station)return <Frame>
+    const station = draft?.station;
+    if(station)return <Frame back={safeReturn}>
       <Text accessibilityRole="header" style={s.title}>Station & GPS</Text>
       <Text style={s.lead}>{station.lake} · {station.name}</Text>
-      <View style={s.card}><Text style={s.label}>Pack revision {station.packRevision} · {station.accessMode}</Text>
+      <View style={s.card}><Text style={s.label}>Directions · {station.accessMode}</Text>
         <Text style={s.body}>{station.siteInstructions}</Text>
-        <Text style={s.body}>Buoy: {station.buoyStatus}. Demo pins are not directions.</Text></View>
-      <Text style={s.body}>Try a made-up fix only. Test real device GPS separately in Diagnostics.</Text>
+        <Text style={s.body}>Buoy: {station.buoyStatus}</Text>
+        <Text style={s.meta}>Training only. Do not navigate using demo pins.</Text></View>
+      <Button title="Continue without location" disabled={busy} action={()=>setScreen('details')} />
+      <MenuRow title={stationExtras?'Hide training tools':'Training GPS & station details'} action={()=>setStationExtras(x=>!x)} />
+      {stationExtras && <>
+      <Text style={s.meta}>Pack revision {station.packRevision}. Test real device GPS in Diagnostics.</Text>
       <Button title="Check simulated position" action={()=>setSim('good')} secondary />
       <Button title="Simulate weak location" action={()=>setSim('weak')} secondary />
       <Button title="Simulate no location" action={()=>setSim('unavailable')} secondary />
       {sim !== 'none' && <Text accessibilityLiveRegion="polite" style={s.body}>{sim==='unavailable'?'No simulated fix. Continue without GPS.':`${Math.round(distanceMetres(simulateFix(sim,Date.now())!, {latitude:0,longitude:0}))} m from demo pin · simulated accuracy ${simulateFix(sim,Date.now())?.accuracy} m`}</Text>}
       {sim !== 'none' && sim !== 'unavailable' && draft?.source==='field' && <Button title="Record simulated location" action={()=>nav({location:sim},'details')} disabled={busy} />}
-      <Button title="Continue without location" secondary disabled={busy} action={()=>setScreen(stationReturn)} />
+      </>}
       {defer ? <Button title="Confirm defer · no sample" secondary disabled={busy} action={()=>void deferVisit()} />
         : <Button title="Defer visit" secondary disabled={busy} action={()=>setDefer(true)} />}
       {!!warning && <Text style={s.warning}>{warning}</Text>}
     </Frame>;
   }
 
-  if(screen==='details'&&draft)return <Details draft={draft} navigate={p=>nav(p,p.lastScreen)} edit={(key,value)=>{
+  if(screen==='details'&&draft)return <VisitDetailsUI draft={draft} navigate={p=>nav(p,p.lastScreen)} edit={(key,value)=>{
+    if(key==='date'||key==='time')setAcceptUnknown(false);
     if(current.current)patch({details:{...current.current.details,[key]:value}});
-  }} saveText={saveText} retry={retry} busy={busy} pause={pause} stationHelp={()=>{setSim('none');setDefer(false);setStationReturn('details');setScreen('station');}} />;
+  }} saveText={saveText} retry={retry} busy={busy} pause={pause} stationHelp={()=>{setSim('none');setDefer(false);setStationExtras(false);setScreen('station');}} />;
   if(screen==='depth'&&draft){
     const obs=draft.observations[draft.cursor];
-    const prior=draft.observations.slice(0,draft.cursor).findLast(o=>o.recorded);
-    return <Frame key={`${draft.id}-${draft.cursor}`} compact>
+    const prior=draft.observations.slice(0,draft.cursor).findLast(o=>observationState(o)==='measured');
+    const belowBottom = !correction.current && skipRemainingDeeper(draft);
+    return <Frame key={`${draft.id}-${draft.cursor}`} compact back={safeReturn}
+      footer={<Button title={correction.current?'Save correction':draft.cursor+1===draft.observations.length?'Save & review':'Save & next depth'} icon="→" action={advanceReading} disabled={busy} />}>
+      {correction.current?<Text style={s.meta}>Editing a reading</Text>:<VisitStepIndicator step={3} title="Depth readings" />}
       <Text style={s.meta}>{draft.station.lake} · {draft.station.name}{draft.source==='paper'?' · From paper':''}</Text>
       <View style={s.depthPanel}>
         <Text accessibilityRole="header" style={s.depth}>{obs.depth||'—'} m</Text>
@@ -784,60 +736,83 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
       </View>
       {save !== 'saved' && report}
       {!!warning&&<Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
-      <Button title={draft.cursor+1===draft.observations.length?'Save & review':'Save & next depth'} icon="→" action={advanceReading} disabled={busy} />
       <Button title="Pause visit" action={pause} icon="Ⅱ" secondary disabled={busy} />
+      <Button title={skipOpen?'Hide skip choices':'Skip this depth'} secondary disabled={busy} action={()=>setSkipOpen(v=>!v)} />
+      {skipOpen&&<View style={s.card}>
+        <Text style={s.meta}>No measurement will be recorded for skipped depths.</Text>
+        <Button title="Not reached" secondary disabled={busy} action={()=>skipCurrent('not-reached')} />
+        <Button title="Not measured" secondary disabled={busy} action={()=>skipCurrent('not-measured')} />
+        {belowBottom && <Button title={`Skip remaining depths below ${draft.details.lakeDepth} m`}
+          secondary disabled={busy} action={()=>applyReading(belowBottom)} />}
+      </View>}
       <Button title={toolsOpen?'Hide reading tools':'Reading tools'} icon={toolsOpen?'▴':'▾'} action={()=>setToolsOpen(t=>!t)} secondary disabled={busy} />
       {toolsOpen&&<View style={s.card}>
-        <Button title="Saved depths & corrections" action={()=>setScreen('lookup')} secondary disabled={busy} />
+        <Button title="Saved depths & corrections" action={()=>openLookup('depth')} secondary disabled={busy||!!correction.current} />
         <Text style={s.label}>Actual depth (m)</Text>
         <TextInput accessibilityLabel="Actual depth in metres" keyboardType={numberKeyboard} style={s.input} value={obs.depth} maxLength={32} editable={!busy} onChangeText={v=>typeReading('depth',v)} />
-        <Button title="Mark depth not measured" secondary disabled={busy} action={()=>{
+        <Button title="Add repeat after this depth" secondary disabled={busy||!!correction.current||draft.observations.length>=300} action={()=>{
           const v=current.current;if(!v)return;
-          const entries=v.observations.map((o,i)=>i===v.cursor?{...o,temperature:'',oxygen:''}:o);
-          const next=recordObservation({...v,observations:entries});
-          if(next)void change(next,()=>{setToolsOpen(false);setScreen(next.lastScreen);});
-        }} />
-        <Button title="Add repeat after this depth" secondary disabled={busy||draft.observations.length>=300} action={()=>{
-          const v=current.current;if(!v)return;
-          const saved=recordObservation(v);if(!saved){setWarning('Correct the current depth before adding a repeat.');return;}
+          const saved=recordObservation(v);if(!saved){setWarning('Save at least one valid measurement before adding a repeat.');return;}
           const entries=[...saved.observations];entries.splice(v.cursor+1,0,{depth:obs.depth,temperature:'',oxygen:'',recorded:false});
           nav({observations:entries,cursor:v.cursor+1,lastScreen:'depth'},'depth');
         }} />
-        <Button title="Review visit now" secondary disabled={busy} action={()=>nav({lastScreen:'review'},'review')} />
+        <Button title="Review visit now" secondary disabled={busy||!!correction.current} action={()=>nav({lastScreen:'review'},'review')} />
+        <BackLink label="Discard unfinished visit" danger action={()=>discardPreview('depth')} />
       </View>}
     </Frame>;
   }
-  if(screen==='lookup'&&draft)return <Frame>
-    {renderHeading('Recorded depths')}
-    {draft.observations.map((o,i)=><Button key={i} title={`${o.depth||'Unspecified'} m · ${o.recorded?'Recorded':'Not saved'} · Edit reading ${i+1}`} secondary disabled={busy}
-      action={()=>nav({cursor:i,lastScreen:'depth'},'depth')} />)}
-    <Button title="Back to current reading" secondary disabled={busy} action={()=>setScreen('depth')} />
+  if(screen==='lookup'&&draft)return <Frame back={safeReturn}>
+    {renderHeading('Depth readings')}
+    {draft.observations.map((o,i)=><MenuRow key={i} title={`${o.depth||'Unspecified'} m`}
+      subtitle={observationState(o)==='measured' ? [o.temperature&&`${o.temperature} °C`,o.oxygen&&`${o.oxygen} mg/L`].filter(Boolean).join(' · ')
+        : observationState(o)==='unfinished'?'Unfinished':o.skipReason?skipReasonLabel[o.skipReason]:'Skipped'}
+      disabled={busy} action={()=>{
+        correction.current={cursor:draft.cursor,returnTo:lookupReturn};
+        setToolsOpen(false);setSkipOpen(false);nav({cursor:i,lastScreen:'depth'},'depth');
+      }} />)}
   </Frame>;
   if(screen==='review'&&draft){
-    const pending=draft.observations.filter(o=>!o.recorded).length;
-    const hasReading=draft.observations.some(o=>o.recorded&&(o.temperature!==''||o.oxygen!==''));
-    return <Frame>{renderHeading('Review visit')}{report}
-      <Text style={s.body}>{draft.observations.length-pending} recorded depths · {pending} unfinished</Text>
-      {draft.observations.some(o=>o.recorded&&(!o.temperature||!o.oxygen))&&<Text style={s.body}>Some measurements were left blank. Missing is not zero.</Text>}
+    const {measured,skipped,unfinished}=summarizeObservations(draft.observations);
+    const sampling=samplingTimeStatus(draft.details);
+    const canSaveTime=sampling==='complete'||(sampling==='missing'&&acceptUnknown);
+    return <Frame back={safeReturn}>{renderHeading('Review visit')}
+      <VisitStepIndicator step={4} title="Review" />{save!=='saved'&&report}
+      <View style={s.card}>
+        <Text style={s.label}>{measured} measured · {skipped} skipped · {unfinished} unfinished</Text>
+        <Text style={s.body}>{draft.details.date||'Date unknown'} · {draft.details.time||'Time unknown'}</Text>
+        {!!draft.details.lakeDepth && <Text style={s.meta}>Lake depth at site: {draft.details.lakeDepth} m</Text>}
+        {!!draft.details.airTemp && <Text style={s.meta}>Air: {draft.details.airTemp} °C</Text>}
+        <MenuRow title="Review or correct readings" action={()=>openLookup('review')} disabled={busy} />
+        <MenuRow title="Edit visit details" action={()=>nav({lastScreen:'details',section:0},'details')} disabled={busy} />
+      </View>
+      {sampling==='invalid' && <Text style={s.warning}>Correct the sampling date or time. Leave it blank if unknown.</Text>}
+      {sampling==='missing' && <Pressable accessibilityRole="checkbox" accessibilityState={{checked:acceptUnknown}}
+        onPress={()=>setAcceptUnknown(x=>!x)} style={s.menuRow}>
+        <Text style={s.label}>{acceptUnknown?'☑':'☐'}  Save locally with unknown date or time</Text>
+      </Pressable>}
       {draft.source==='paper'&&history.some(v=>v.station.id===draft.station.id&&!!v.details.date&&v.details.date===draft.details.date)&&
         <Text style={s.warning}>A saved visit has this station and date. Check for overlap before saving.</Text>}
-      <Button title="Review or correct readings" secondary disabled={busy} action={()=>setScreen('lookup')} />
-      <Button title="Edit visit details" secondary disabled={busy} action={()=>nav({lastScreen:'details',section:0},'details')} />
-      <Button title="Save visit" disabled={busy||pending>0||!hasReading} action={()=>saveFinished(false)} />
-      <Button title="Finish partial" secondary disabled={busy||!hasReading} action={()=>{setWarning('');setPartialReason('');setScreen('partial');}} />
+      {!measured && <Text style={s.meta}>Add at least one measurement to save a visit.</Text>}
+      {!!unfinished && <Text style={s.meta}>Finish the remaining depths, mark them skipped, or finish partial.</Text>}
+      <Button title="Save visit" secondary={!!unfinished} disabled={busy||!!unfinished||!measured||!canSaveTime} action={()=>saveFinished(false)} />
+      <Button title="Finish partial" secondary={!unfinished} disabled={busy||!measured||!canSaveTime}
+        action={()=>{setWarning('');setPartialReason('');setReasonChoice('');setScreen('partial');}} />
       <Button title="Pause visit" secondary disabled={busy} action={pause} />
+      <BackLink label="Discard unfinished visit" danger action={()=>discardPreview('review')} />
       {!!warning && <Text style={s.warning}>{warning}</Text>}
     </Frame>;
   }
-  if(screen==='partial'&&draft)return <Frame>
+  if(screen==='partial'&&draft)return <Frame back={safeReturn}>
     {renderHeading('Finish partial')}
     <Text style={s.body}>Keep the readings you took. Unrecorded measurements stay blank.</Text>
-    <Text style={s.label}>Short reason</Text>
-    <TextInput accessibilityLabel="Reason for finishing partial" style={s.input} maxLength={120} value={partialReason} onChangeText={setPartialReason} editable={!busy} />
+    <Text style={s.label}>Why are you stopping?</Text>
+    {['Conditions or safety','Equipment issue','Time or access','Other'].map(reason=>
+      <MenuRow key={reason} title={reason} selected={reasonChoice===reason} action={()=>setReasonChoice(reason)} disabled={busy} />)}
+    {reasonChoice==='Other' && <TextInput accessibilityLabel="Reason for finishing partial" style={s.input}
+      maxLength={120} value={partialReason} onChangeText={setPartialReason} editable={!busy} />}
     {!!warning&&<Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
-    <Button title="Save partial on this phone" action={()=>saveFinished(true)} disabled={busy||!partialReason.trim()} />
+    <Button title="Save partial on this phone" action={()=>saveFinished(true)} disabled={busy||!reasonChoice||(reasonChoice==='Other'&&!partialReason.trim())} />
     <Button title="Pause instead" action={pause} secondary disabled={busy} />
-    <Button title="Back to review" action={()=>setScreen('review')} secondary disabled={busy} />
   </Frame>;
   return <Frame><Button title="Return home" action={()=>setScreen('home')} /></Frame>;
 }
@@ -885,6 +860,14 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  back: { minHeight: 48, justifyContent:'center', alignSelf:'flex-start', paddingRight:14 },
+  dangerText: {color:'#933323'},
+  linkText: {fontSize:16, fontWeight:'700', color:TEAL},
+  menuRow: { flexDirection:'row', alignItems:'center', gap:12, minHeight:54, backgroundColor:'#fff',
+    borderColor:'#afc3ca', borderWidth:1, borderRadius:12, paddingVertical:10, paddingHorizontal:14 },
+  menuCopy: {flex:1, gap:2},
+  footer: { paddingHorizontal:20, paddingVertical:10, borderTopWidth:1, borderColor:'#afc3ca',
+    backgroundColor:'#f4f8fa', width:'100%', maxWidth:580, alignSelf:'center' },
   brandHeader: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: '#103d3c', borderRadius: 20, padding: 16 },
   logoTile: { width: 70, height: 70, borderRadius: 15, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center' },
   logo: { width: 60, height: 60 },
@@ -892,17 +875,6 @@ const s = StyleSheet.create({
   brandTitle: { fontSize: 28, fontWeight: '800', color: '#fff' },
   brandName: { fontSize: 15, lineHeight: 20, color: '#dcf2ed', marginTop: 3 },
   resumeCard: { backgroundColor: '#e6f2ed', borderColor: '#a2c7b8' },
-  chartLayout: { flexDirection: 'row' },
-  chartColumn: { flex: 1 },
-  chartTick: { position: 'absolute', color: INK, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'], includeFontPadding: false },
-  depthTick: { left: 0, right: 7, textAlign: 'right' },
-  measurementTick: { top: 5, width: '28%', textAlign: 'center' },
-  chartTickMark: { position: 'absolute', bottom: 0, width: 1, height: 5, backgroundColor: '#42747b' },
-  chartXAxis: { textAlign: 'center' },
-  chart: { height: 180, borderLeftWidth: 1, borderBottomWidth: 1, borderColor: '#42747b' },
-  gridLine: { position: 'absolute', width: '100%', height: 1, backgroundColor: '#a4c0b7' },
-  dot: { width: 10, height: 10, marginLeft: -5, marginTop: -5, position: 'absolute', borderRadius: 8, backgroundColor: TEAL },
-  ring: { width: 16, height: 16, marginLeft: -8, marginTop: -8, borderWidth: 2, borderColor: TEAL, backgroundColor: '#fff' },
   safe: { flex: 1, backgroundColor: '#f4f8fa' }, fill: { flex: 1 },
   layout: { paddingHorizontal: 20, paddingVertical: 16, gap: 14, alignSelf: 'center', width: '100%', maxWidth: 580 },
   compact: { gap: 11 },

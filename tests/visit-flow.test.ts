@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { newDraft } from '../src/model.ts';
+import { makeDemoPayload } from "../src/demo-exchange.ts";
 import { migrate, saveDraft } from '../src/storage.ts';
-import { confirmDelivery, loadDelivery, loadLocalVisits, persistVisit, pinDelivery } from '../src/visit-storage.ts';
-import { bundledStation, finishVisit, newVisit, recordObservation, sortedHistory, type Visit } from '../src/visits.ts';
+import { confirmDelivery, loadDelivery, loadLocalVisits, persistVisit, pinDelivery, removeDraft } from '../src/visit-storage.ts';
+import { bundledStation, finishVisit, newVisit, recordObservation, readVisit, samplingTimeStatus, skipObservation, skipRemainingDeeper, sortedHistory, summarizeObservations, type Visit } from '../src/visits.ts';
 
 const now = new Date('2026-11-29T18:40:00Z');
 function open() {
@@ -65,7 +66,7 @@ test('preserves completed legacy visits once; partial and second visits do not r
     await persistVisit(h.adapter,draft);
     assert.equal((await loadLocalVisits(h.adapter)).draft?.observations[0].temperature,'12.9');
     await assert.rejects(persistVisit(h.adapter,create('would-replace-open')));
-    const done=finishVisit(draft,'partial',now,'Weather')!;
+    const done=finishVisit(draft,'partial',now,'Weather',true)!;
     await persistVisit(h.adapter,done);
     await assert.rejects(persistVisit(h.adapter,{...done,reason:'Overwrite'}));
     local=await loadLocalVisits(h.adapter);
@@ -122,5 +123,66 @@ test('settling a pending send is pinned to exact recipient, account and immutabl
     assert.deepEqual({...await loadDelivery(h.adapter,'visit')},pin);
     await confirmDelivery(h.adapter,'visit',pin);
     assert.equal((await pinDelivery(h.adapter,'visit',other)).state,'delivered');
+  } finally {h.db.close();}
+});
+
+test('unreached depths can be skipped without numbers or partial status when all steps are resolved', () => {
+  let v=one(create('field-shallow','field'));
+  v={...v, details:{...v.details,lakeDepth:'2.4'}};
+  assert.equal(skipRemainingDeeper(v),null,'cannot skip a remaining depth at or above today’s bottom');
+  assert.equal(recordObservation(v),null,'blank input is not a measurement');
+  v=skipObservation(v,'not-measured')!;
+  v=skipObservation(v,'not-measured')!;
+  const edit={...v,observations:v.observations.map((o,i)=>i===v.cursor?{...o,temperature:'14.3'}:o)};
+  assert.equal(skipObservation(edit,'not-reached'),null,'do not discard any entered number');
+  assert.equal(skipRemainingDeeper(edit),null,'bulk skipping also protects entered numbers');
+  const ready=skipRemainingDeeper(v)!;
+  assert.equal(ready.lastScreen,'review');
+  assert.deepEqual(summarizeObservations(ready.observations),{measured:1,skipped:5,unfinished:0});
+  assert.ok(ready.observations.slice(3).every(o=>o.skipReason==='not-reached'&&o.temperature===''&&o.oxygen===''));
+  const finished=finishVisit(ready,'complete',now)!;
+  assert.equal(finished.status,'complete');
+  assert.deepEqual(readVisit(JSON.stringify(finished)),finished);
+  assert.deepEqual(JSON.parse(makeDemoPayload(finished)!).readings,[['0','12.9','']]);
+});
+
+test('legacy resolved blanks are skipped; a corrections save does not advance', () => {
+  const v=one(create('old-blank','field'));
+  const old={...v,observations:v.observations.map((o,i)=>i===v.cursor?{...o,recorded:true}:o)};
+  assert.deepEqual(summarizeObservations(old.observations),{measured:1,skipped:1,unfinished:4});
+  const correction={...old,cursor:0,observations:old.observations.map((o,i)=>i===0?{...o,temperature:'0'}:o)};
+  const corrected=recordObservation(correction,false)!;
+  assert.equal(corrected.cursor,0);
+  assert.equal(corrected.observations[0].temperature,'0');
+  assert.equal(summarizeObservations(corrected.observations).measured,1);
+});
+
+test('a paper visit with an unknown sample date/time requires explicit local-only acceptance', () => {
+  const visit=one(create('unknown-date-paper'));
+  assert.equal(finishVisit(visit,'partial',now,'Could not continue'),null);
+  assert.equal(samplingTimeStatus({date:'2026-02-30',time:'12:00'}),'invalid');
+  assert.equal(finishVisit({...visit,details:{date:'2026-02-30'}},'partial',now,'Weather',true),null);
+  const ready=finishVisit(visit,'partial',now,'Weather',true)!;
+  assert.equal(ready.dateTimeIncomplete,true);
+  assert.equal(ready.details.date,undefined);
+  assert.equal(makeDemoPayload(ready),null);
+});
+
+test('discarding an unfinished visit leaves completed history untouched and permits a new draft', async () => {
+  const h=open();
+  try {
+    await migrate(h.adapter); await loadLocalVisits(h.adapter);
+    const finished=finishVisit(one(create('kept-history','field')),'partial',now,'Weather')!;
+    await persistVisit(h.adapter,finished);
+    const draft=one(create('discarded','field'));
+    await persistVisit(h.adapter,draft);
+    await assert.rejects(removeDraft(h.adapter,finished.id));
+    assert.equal((await loadLocalVisits(h.adapter)).draft?.id,draft.id);
+    await removeDraft(h.adapter,draft.id);
+    const reopened=await loadLocalVisits(h.adapter);
+    assert.equal(reopened.draft,null);
+    assert.deepEqual(reopened.history,[finished]);
+    await persistVisit(h.adapter,create('next-draft','field'));
+    assert.equal((await loadLocalVisits(h.adapter)).draft?.id,'next-draft');
   } finally {h.db.close();}
 });
