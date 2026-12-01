@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, AppState, BackHandler, Image, Keyboard, KeyboardAvoidingView, Linking, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
@@ -10,6 +10,9 @@ import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { VisitHistoryList, VisitProfileUI } from './src/VisitHistoryUI';
 import { VisitDetailsUI, VisitStepIndicator } from './src/VisitDetailsUI';
 import { loadLocalVisits, persistVisit, removeDraft, loadDelivery, pinDelivery, confirmDelivery, type Delivery, type LocalVisits } from './src/visit-storage';
+import { disableRoute, loadRoutes, loadSyncItems, retryPinned, saveRoute, writeSyncState } from './src/sync-storage';
+import { googleDelivery, isActor, makeSyncRunner, prepareSubmission, scopeFor, sheetsProvider, syncLabel,
+  type Destination, type Submission, type SyncItem, type VisitProvider } from './src/visit-sync';
 import { bundledStation, finishVisit, newVisit, newVisitId, recordObservation, sortedHistory, observationState, summarizeObservations, samplingTimeStatus, skipObservation, skipRemainingDeeper, skipReasonLabel, type SkipReason, type Observation, type StationSnapshot, type Visit } from './src/visits';
 import { googleResult, makeDemoPayload, parseSamples, samplesForLake, sheetStatus, type RemoteProfile } from './src/demo-exchange';
 import { StationPackSettings } from './src/StationPackSettings';
@@ -155,7 +158,7 @@ function GpsCheck({ back }: { back: () => void }) {
 }
 
 const googleSandbox = Platform.OS === 'android'
-  ? requireOptionalNativeModule<{ check(id: string): Promise<string>; checkAuthorization(): Promise<string>; connectDemo(id: string): Promise<string>; writeDemo(id: string, actor: string, visit: string, payload: string): Promise<string>; readDemo(id: string): Promise<string> }>('WlcfGoogleSandbox')
+  ? requireOptionalNativeModule<{ check(id: string): Promise<string>; checkAuthorization(): Promise<string>; connectDemo(id: string): Promise<string>; writeDemo(id: string, actor: string, visit: string, payload: string): Promise<string>; readDemo(id: string): Promise<string>; connectSync(id: string): Promise<string>; writeSync(id: string, actor: string, visit: string, payload: string): Promise<string>; isSyncOnline(): Promise<boolean> }>('WlcfGoogleSandbox')
   : null;
 
 const googleResults: Record<string, string> = {
@@ -313,7 +316,7 @@ function AppSetup({ initial, save, back }: { initial: string; save: (value: stri
   </Frame>;
 }
 
-type Screen = 'home' | 'lake' | 'history' | 'details' | 'depth' | 'review' | 'partial' | 'saved' | 'profile' | 'lookup' | 'station' | 'settings' | 'diagnostics' | 'gps' | 'google' | 'setup' | 'packs' | 'discard';
+type Screen = 'home' | 'lake' | 'history' | 'details' | 'depth' | 'review' | 'partial' | 'saved' | 'profile' | 'lookup' | 'station' | 'settings' | 'diagnostics' | 'gps' | 'google' | 'setup' | 'packs' | 'discard' | 'sync';
 const numberKeyboard = Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric';
 const visitLakeKey = (station: StationSnapshot) => station.lakeSetupKey ?? `legacy:${station.lake}`;
 const makeStations = (packs: StationPack[]): StationSnapshot[] => [
@@ -424,23 +427,114 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   const [warning,setWarning] = useState('');
   const [toolsOpen,setToolsOpen] = useState(false);
   const stations = makeStations([...setups, ...(activePack && activePack.schemaVersion !== 3 ? [activePack] : [])]);
+  const [routes,setRoutes] = useState<Destination[]>([]);
+  const [syncItems,setSyncItems] = useState<SyncItem[]>([]);
+  const [syncError,setSyncError] = useState('');
+  const [syncBusy,setSyncBusy] = useState(false);
+  const [syncScope,setSyncScope] = useState('');
+  const [syncYear,setSyncYear] = useState(() => String(new Date().getFullYear()));
+  const [syncTarget,setSyncTarget] = useState('');
+  const [syncReturn,setSyncReturn] = useState<'home'|'settings'|'saved'|'profile'>('settings');
+  const syncSetup = useRef(false);
+  const [routeReady,setRouteReady] = useState(false);
+  const syncMap = new Map(syncItems.map(row=>[row.id,row]));
+  const syncModule = googleSandbox && typeof googleSandbox.writeSync === 'function' ? googleSandbox : null;
+  const syncRunner = useMemo(() => {
+    const providers = new Map<string, VisitProvider>();
+    if (syncModule) providers.set(sheetsProvider,{send:async item=>googleDelivery(
+      await syncModule.writeSync(item.route.target,item.route.actor,item.id,item.payload))});
+    return makeSyncRunner({
+      list:()=>loadSyncItems(db), update:async row=>{
+        await writeSyncState(db,row);
+        setSyncItems(prev=>prev.some(x=>x.id===row.id)?prev.map(x=>x.id===row.id?row:x):[...prev,row]);
+      },
+    }, providers, ()=>AppState.currentState === 'active' && !syncSetup.current,
+    async ()=>!!syncModule && await syncModule.isSyncOnline().catch(()=>false));
+  },[db,syncModule]);
+  useEffect(() => {
+    let mounted = true;
+    void Promise.all([loadRoutes(db),loadSyncItems(db)]).then(([configured,items])=>{
+      if (!mounted) return;
+      setRoutes(configured);setSyncItems(items);setRouteReady(true);
+    }).catch(()=>{if(mounted)setSyncError('Could not load sync settings. Visits still save on this phone.');});
+    return ()=>{mounted=false;};
+  },[db]);
+  const waiting = syncItems.some(row=>row.state==='waiting');
+  useEffect(() => {
+    if (!syncModule || !waiting) return;
+    const tick = () => {void syncRunner().catch(()=>setSyncError('Could not update the sync queue. Your visits are still saved.'));};
+    tick();
+    const change = AppState.addEventListener('change', state => { if (state==='active') tick(); });
+    const timer = setInterval(tick, 10000);
+    return ()=>{clearInterval(timer);change.remove();};
+  },[syncModule,waiting,syncRunner]);
+
+  function openSync(from: typeof syncReturn) { setSyncReturn(from); setScreen('sync'); }
+  async function handleSync(action:()=>Promise<void>) {
+    if (syncSetup.current || manuallySyncing.current) return;
+    syncSetup.current = true;setSyncBusy(true);setSyncError('');
+    try { await action(); }
+    catch { setSyncError('Could not update sync settings. Your visits are still saved.'); }
+    finally { syncSetup.current=false;setSyncBusy(false); }
+  }
+  async function configureSync() {
+    const target = sandboxFileId(syncTarget);
+    if (!syncModule || !target || !syncScope || !/^(19|20|21)[0-9]{2}$/.test(syncYear)) {
+      setSyncError('Choose a station, enter the sampling year and paste a native Google Sheet link.');return;
+    }
+    const station = stations.find(x=>scopeFor(x)===syncScope);
+    if (!station) return;
+    await handleSync(async ()=>{
+      const r = googleResult(await syncModule.connectSync(target));
+      if (r.status !== 'connected' || !isActor(r.actor)) {
+        setSyncError(sheetStatus[r.status] ?? 'Google could not confirm access to that Sheet.');return;
+      }
+      const route={provider:sheetsProvider,scope:syncScope,season:syncYear,target,actor:r.actor};
+      await saveRoute(db,route);
+      setRoutes(await loadRoutes(db));setSyncTarget('');
+    });
+  }
+  async function reconnectSync(item: SyncItem) {
+    if (!syncModule) return;
+    let verified = false;
+    await handleSync(async ()=>{
+      const r=googleResult(await syncModule.connectSync(item.route.target));
+      if (r.status!=='connected' || r.actor!==item.route.actor) {
+        setSyncError(r.status==='connected' ? 'Choose the original Google account. The visit was not moved.'
+          : sheetStatus[r.status] ?? 'Google could not reconnect to the original Sheet.');return;
+      }
+      await retryPinned(db,item.route);setSyncItems(await loadSyncItems(db));verified=true;
+    });
+    if (verified) await syncNow();
+  }
+  const manuallySyncing=useRef(false);
+  async function syncNow() {
+    if (!syncModule || manuallySyncing.current || syncSetup.current) return;
+    manuallySyncing.current=true;setSyncBusy(true);setSyncError('');
+    try {
+      if (!await syncModule.isSyncOnline()) setSyncError('No internet connection. Waiting visits are still saved.');
+      else await syncRunner(true);
+    } catch { setSyncError('Could not sync. Your visits are still saved.'); }
+    finally { manuallySyncing.current=false;setSyncBusy(false); }
+  }
+
   const lakeSetup = setups.find(p => stationPackKey(p) === lake);
   const lakeName = lakeSetup?.schemaVersion === 3 ? lakeSetup.lake.name : lake.slice('legacy:'.length);
 
   function setCurrent(v: Visit | null) { current.current=v;setDraft(v); }
-  function persist(v: Visit) {
+  function persist(v: Visit, submission?: Submission) {
     const revision = ++writes.current;setSave('saving');
     const task = queue.current.then(async () => {
-      try { await persistVisit(db,v);if (revision===writes.current)setSave('saved');return true; }
+      try { await persistVisit(db,v,submission);if (revision===writes.current)setSave('saved');return true; }
       catch { if (revision===writes.current)setSave('failed');return false; }
     });
     queue.current = task; return task;
   }
-  async function change(next: Visit, success?: () => void) {
+  async function change(next: Visit, success?: () => void, submission?: Submission) {
     if (transition.current) return;
     transition.current=true; setBusy(true);
     try {
-      if (await persist(next)) { setCurrent(next);setWarning('');success?.(); }
+      if (await persist(next,submission)) { setCurrent(next);setWarning('');success?.(); }
     } finally { transition.current=false;setBusy(false); }
   }
   function patch(p: Partial<Visit>) {
@@ -459,14 +553,20 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     if (!station || current.current || mode === 'history') return;
     void change(newVisit(newVisitId(), station, mode, initials, new Date()), () => setScreen('details'));
   }
+  function syncRoute(v: Visit) {
+    return syncModule ? routes.find(r=>r.scope===scopeFor(v.station) && r.season===v.details.date?.trim().slice(0,4)) : undefined;
+  }
   function saveFinished(partial: boolean) {
     const v = current.current;
     if (!v) return;
     const next = finishVisit(v,partial?'partial':'complete',new Date(),partial?(reasonChoice==='Other'?partialReason:reasonChoice):undefined,acceptUnknown);
     if (!next) { setWarning('Check the sampling date and time and record at least one measurement before saving.'); return; }
+    const submission = prepareSubmission(next,syncRoute(next));
     void change(next, () => {
+      if (submission) setSyncItems(items=>[...items,{...submission,state:'waiting',attempts:0,retryAt:0}]);
       setHistory(h=>[...h,next]);setProfile({v:next,remote:false});setCurrent(null);correction.current=null;setScreen('saved');
-    });
+      if (submission) void syncRunner().catch(()=>setSyncError('Could not start sync. Your visit is still saved.'));
+    },submission);
   }
   function typeReading(key: 'depth'|'temperature'|'oxygen', value: string) {
     const v=current.current; if(!v)return;
@@ -548,6 +648,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     if(screen==='station'){setScreen('details');return;}
     if(screen==='gps'){setScreen('diagnostics');return;}
     if(screen==='google'){setScreen(googleReturn);return;}
+    if(screen==='sync'){if(!syncBusy)setScreen(syncReturn);return;}
     if(screen==='profile'){if(profile){setLake(visitLakeKey(profile.v.station));setMode('history');}setScreen('history');return;}
     if(screen==='history'){setSampleFeedback('');setScreen('lake');return;}
     if(['diagnostics','setup','packs'].includes(screen)){setScreen('settings');return;}
@@ -578,10 +679,61 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     {!!warning && <Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
   </Frame>;
 
+  function visitSyncStatus(v: Visit, from: 'profile'|'saved') {
+    const row=syncMap.get(v.id);
+    return <View style={s.card}>
+      <Text accessibilityLiveRegion="polite" style={s.status}>{row?syncLabel[row.state]:'Saved on this phone · Not synced'}</Text>
+      {!!row && row.state!=='delivered' && <Button title={row.state==='waiting'?'Sync now':'Visit sync'} secondary
+        action={row.state==='waiting'?()=>void syncNow():()=>openSync(from)} disabled={syncBusy} />}
+      {syncError && row?.state==='waiting' ? <Text accessibilityLiveRegion="polite" style={s.warning}>{syncError}</Text> : null}
+    </View>;
+  }
+
+  if(screen==='sync') {
+    const unresolved = syncItems.filter(x=>x.state!=='delivered');
+    const selected = stations.find(st=>scopeFor(st)===syncScope);
+    const connected = routes.find(r=>r.scope===syncScope && r.season===syncYear);
+    const reconnects = unresolved.filter((x,i)=>x.state==='reconnect' && unresolved.findIndex(y=>
+      y.state==='reconnect' && y.route.target===x.route.target && y.route.actor===x.route.actor)===i);
+    return <Frame back={safeReturn}>
+      <Text accessibilityRole="header" style={s.title}>Visit sync</Text>
+      <Text style={s.body}>Finished visits sync when WLCF is open and online. Drafts stay on this phone.</Text>
+      <Text accessibilityLiveRegion="polite" style={s.status}>{unresolved.length
+        ? `${unresolved.length} not yet synced` : 'No visits waiting to sync'}</Text>
+      <Button title={syncBusy?'Working…':'Sync now'} disabled={syncBusy} action={()=>void syncNow()} />
+      {reconnects.map(x=><Button key={x.id} title={`Reconnect Google · ${history.find(v=>v.id===x.id)?.station.lake ?? 'saved visit'}`}
+        secondary disabled={syncBusy} action={()=>void reconnectSync(x)} />)}
+      {unresolved.some(x=>x.state==='conflict') && <Text style={s.warning}>A Sheet needs review. The app won’t overwrite existing data.</Text>}
+      {!!syncError && <Text accessibilityLiveRegion="polite" style={s.warning}>{syncError}</Text>}
+      <View style={s.card}>
+        <Text accessibilityRole="header" style={s.lead}>Set up an intake Sheet</Text>
+        <Text style={s.body}>For this pilot use a private, dedicated Google Sheet and made-up data. Connecting it enables future finished visits for this station and year to send readings, details, initials and notes. Existing visits won’t be sent.</Text>
+        {stations.map(st=><MenuRow key={scopeFor(st)} title={st.lake} subtitle={st.name} selected={syncScope===scopeFor(st)}
+          action={()=>{setSyncScope(scopeFor(st));setSyncTarget('');}} disabled={syncBusy} />)}
+        {selected && <>
+          <Text style={s.label}>Original sampling year</Text>
+          <TextInput accessibilityLabel="Original sampling year" style={s.input} keyboardType="number-pad" maxLength={4}
+            value={syncYear} onChangeText={setSyncYear} editable={!syncBusy} />
+          {connected && <Text style={s.status}>Auto-sync on · Sheet ending {connected.target.slice(-6)}</Text>}
+          <Text style={s.label}>Private intake Sheet link</Text>
+          <TextInput accessibilityLabel="Private intake Sheet link" style={s.input} autoCapitalize="none" autoCorrect={false}
+            value={syncTarget} onChangeText={setSyncTarget} editable={!syncBusy} />
+          <Button title={connected?'Replace destination for future visits':'Connect and enable auto-sync'}
+            disabled={syncBusy || !routeReady || !syncTarget.trim()} action={()=>void configureSync()} />
+          {connected && <Button title="Turn off for future visits" secondary disabled={syncBusy} action={()=>void handleSync(async()=>{
+            await disableRoute(db,connected);setRoutes(await loadRoutes(db));
+          })} />}
+          <Text style={s.meta}>Changes here never reroute visits already in the queue.</Text>
+        </>}
+      </View>
+    </Frame>;
+  }
+
   if(screen==='settings')return <Frame back={safeReturn}>
     <Text accessibilityRole="header" style={s.title}>Settings</Text>
     <MenuRow title="Lake data" subtitle="Manage lakes available offline" action={()=>setScreen('packs')} />
     <MenuRow title="Volunteer initials" subtitle={initials||'Not set'} action={()=>setScreen('setup')} />
+    {syncModule && <MenuRow title="Visit sync" subtitle="Connect a private intake Sheet" action={()=>openSync('settings')} />}
     <MenuRow title="Diagnostics" subtitle="Check GPS and Google access" action={()=>setScreen('diagnostics')} />
   </Frame>;
   if(screen==='packs')return <SafeAreaView style={s.safe}><StationPackSettings db={db} activePack={activePack} setups={setups} onChanged={pack=>{
@@ -620,6 +772,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
       {!draft && <Button title="New visit" icon="+" action={()=>begin('field')} />}
       <MenuRow title="Past visits" icon="◷" action={()=>begin('history')} />
       {!draft && <MenuRow title="Enter from paper" icon="▤" action={()=>begin('paper')} />}
+      {syncModule && !!syncItems.some(row=>row.state!=='delivered') && <MenuRow title="Visit sync" subtitle="See visits waiting to sync" action={()=>openSync('home')} />}
       <MenuRow title="Settings & diagnostics" icon="≡" action={()=>setScreen('settings')} />
     </Frame>;
   }
@@ -667,7 +820,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     <Text accessibilityRole="header" style={s.title}>{profile.v.status==='partial'?'Partial visit saved':'Visit saved'}</Text>
     <Text style={s.lead}>{profile.v.station.lake}</Text>
     <Text style={s.body}>{profile.v.details.date || 'Date unknown'}{profile.v.details.time ? ` · ${profile.v.details.time}` : ' · Time unknown'}</Text>
-    <Text style={s.status}>Saved on this phone · Not sent</Text>
+    {visitSyncStatus(profile.v,'saved')}
     <Button title="View saved visit" action={()=>setScreen('profile')} />
     <Button title="Return home" secondary action={()=>setScreen('home')} />
   </Frame>;
@@ -681,7 +834,8 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
         {detailGroups.flatMap<DetailField>(g=>g.fields).filter(f=>v.details[f.key]?.trim()).map(f=><Text key={f.key} style={s.body}>{f.label}: {v.details[f.key]}</Text>)}
         {!!v.reason&&<Text style={s.body}>Partial reason: {v.reason}</Text>}
       </View>}
-      {!profile.remote && <SendDemo key={v.id} visit={v} db={db} file={demoSheet} openSettings={()=>openGoogle('profile')} />}
+      {!profile.remote && visitSyncStatus(v,'profile')}
+      {!profile.remote && !syncMap.has(v.id) && <SendDemo key={v.id} visit={v} db={db} file={demoSheet} openSettings={()=>openGoogle('profile')} />}
       <Button title="Return home" secondary action={()=>setScreen('home')} />
     </Frame>;
   }
@@ -794,6 +948,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
         <Text style={s.warning}>A saved visit has this station and date. Check for overlap before saving.</Text>}
       {!measured && <Text style={s.meta}>Add at least one measurement to save a visit.</Text>}
       {!!unfinished && <Text style={s.meta}>Finish the remaining depths, mark them skipped, or finish partial.</Text>}
+      {!!syncRoute(draft) && sampling==='complete' && <Text style={s.meta}>Finishing saves on this phone and queues this visit for the connected intake Sheet.</Text>}
       <Button title="Save visit" secondary={!!unfinished} disabled={busy||!!unfinished||!measured||!canSaveTime} action={()=>saveFinished(false)} />
       <Button title="Finish partial" secondary={!unfinished} disabled={busy||!measured||!canSaveTime}
         action={()=>{setWarning('');setPartialReason('');setReasonChoice('');setScreen('partial');}} />
@@ -811,7 +966,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     {reasonChoice==='Other' && <TextInput accessibilityLabel="Reason for finishing partial" style={s.input}
       maxLength={120} value={partialReason} onChangeText={setPartialReason} editable={!busy} />}
     {!!warning&&<Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
-    <Button title="Save partial on this phone" action={()=>saveFinished(true)} disabled={busy||!reasonChoice||(reasonChoice==='Other'&&!partialReason.trim())} />
+    <Button title={syncRoute(draft) && samplingTimeStatus(draft.details)==='complete'?'Save partial and sync':'Save partial on this phone'} action={()=>saveFinished(true)} disabled={busy||!reasonChoice||(reasonChoice==='Other'&&!partialReason.trim())} />
     <Button title="Pause instead" action={pause} secondary disabled={busy} />
   </Frame>;
   return <Frame><Button title="Return home" action={()=>setScreen('home')} /></Frame>;

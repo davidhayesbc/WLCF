@@ -139,25 +139,41 @@ internal class DemoSheetApi(
     JSONObject().put("status", "connected").put("actor", actor()).toString()
   }
 
-  fun submit(expectedActor: String, id: String, payload: String): String = protect {
-    if (!validActor(expectedActor) || !validPayload(payload, id)) return@protect "invalid"
+  fun submit(expectedActor: String, id: String, payload: String): String =
+    send(expectedActor, id, payload, false)
+
+  fun submitVisit(expectedActor: String, id: String, payload: String): String =
+    send(expectedActor, id, payload, true)
+
+  private fun send(expectedActor: String, id: String, payload: String, field: Boolean): String = protect {
+    if (!validActor(expectedActor) || !validId.matches(id)) return@protect "invalid"
+    val expected = if (field) runCatching { fieldRows(payload, id) }.getOrNull() ?: return@protect "invalid"
+      else if (validPayload(payload, id)) outputRows(payload) else return@protect "invalid"
+    val columns = if (field) 4 else 3
+    val firstReading = if (field) expected.indexOfFirst { it.size == 4 && it[0] == "Depth (m)" } + 1 else Int.MAX_VALUE
     verifyFile(true)
     if (actor() != expectedActor) return@protect "account_changed"
-    val title = PREFIX + id
-    val expected = outputRows(payload)
+    val title = if (field) "WLCF Intake v1 $id" else PREFIX + id
     val current = metadata().find { it.title == title }
-    if (current != null) return@protect verifyExisting(current, expected)
+    if (current != null) return@protect verifyExisting(current, expected, columns, firstReading)
 
     val hashBytes = digest(title)
     val tabId = ((hashBytes[0].toInt() and 127) shl 24) or ((hashBytes[1].toInt() and 255) shl 16) or
       ((hashBytes[2].toInt() and 255) shl 8) or (hashBytes[3].toInt() and 255)
     val add = JSONObject().put("addSheet", JSONObject().put("properties",
       JSONObject().put("sheetId", tabId).put("title", title).put("gridProperties",
-        JSONObject().put("rowCount", expected.size).put("columnCount", 3))))
+        JSONObject().put("rowCount", expected.size).put("columnCount", columns))))
     val entries = JSONArray()
-    for (row in expected) {
+    for ((i, row) in expected.withIndex()) {
       val cells = JSONArray()
-      for (cell in row) cells.put(if (cell.isEmpty()) JSONObject() else JSONObject().put("userEnteredValue", JSONObject().put("stringValue", cell)))
+      for ((j, cell) in row.withIndex()) {
+        val value = when {
+          cell.isEmpty() -> null
+          i >= firstReading && j < 3 -> JSONObject().put("numberValue", cell.replace(',', '.').toDouble())
+          else -> JSONObject().put("stringValue", cell)
+        }
+        cells.put(if (value == null) JSONObject() else JSONObject().put("userEnteredValue", value))
+      }
       entries.put(JSONObject().put("values", cells))
     }
     val write = JSONObject().put("updateCells", JSONObject()
@@ -169,7 +185,7 @@ internal class DemoSheetApi(
     val response = request("$sheets:batchUpdate", body)
     if (response.code == 200 || response.code == 400 || response.code == 409) {
       val found = metadata().find { it.title == title }
-      if (found != null) return@protect verifyExisting(found, expected)
+      if (found != null) return@protect verifyExisting(found, expected, columns, firstReading)
       return@protect "sheet_conflict"
     }
     responseData(response)
@@ -186,13 +202,61 @@ internal class DemoSheetApi(
       (0 until readings.length()).map { i -> (0..2).map { j -> readings.getJSONArray(i).getString(j) } }
   }
 
-  private fun verifyExisting(sheet: Sheet, expected: List<List<String>>): String {
-    if (sheet.rows < expected.size || sheet.columns < 3) return "sheet_conflict"
-    val actual = values(listOf(sheet.title to "A1:C${expected.size}")).first()
+
+  /** One private intake tab per immutable visit. Existing tabs are never edited. */
+  private fun fieldRows(payload: String, id: String): List<List<String>> {
+    require(payload.length <= 40000)
+    val data = JSONObject(payload)
+    require(data.getInt("schema") == 1 && data.getInt("submissionRevision") == 1 && data.getString("id") == id)
+    require(date.matches(data.getString("date")) && time.matches(data.getString("time")))
+    require(data.getString("source") in setOf("field", "paper") && data.getString("status") in setOf("complete", "partial"))
+    fun item(row: JSONArray, i: Int, max: Int): String =
+      (row.get(i) as String).also { require(it.length <= max) }
+    val station = data.getJSONArray("station").also { require(it.length() == 4) }
+    val protocol = data.getJSONArray("protocol").also { require(it.length() == 6) }
+    val fields = data.getJSONArray("fields").also { require(it.length() <= 32) }
+    val entries = data.getJSONArray("observations").also { require(it.length() in 1..300) }
+    var measured = false
+    val observations = (0 until entries.length()).map { i ->
+      val row = entries.getJSONArray(i).also { require(it.length() == 4) }
+      val m = item(row, 0, 32)
+      val t = item(row, 1, 32)
+      val o = item(row, 2, 32)
+      val skip = item(row, 3, 16)
+      require(number.matches(m) && m.replace(',', '.').toDouble() >= 0)
+      require(listOf(t,o).all { it.isEmpty() || number.matches(it) })
+      require(if (t.isNotEmpty() || o.isNotEmpty()) skip.isEmpty() else skip in setOf("not-reached","not-measured"))
+      if (t.isNotEmpty() || o.isNotEmpty()) measured = true
+      listOf(m,t,o,skip)
+    }
+    require(measured)
+    return listOf(listOf(payload), listOf("WLCF · intake visit", id, "Revision 1", hash(payload)),
+      listOf("Organization / lake",item(station,0,256),item(station,1,256)),
+      listOf("Station / ID",item(station,2,256),item(station,3,256)),
+      listOf("Pack / revisions",item(protocol,0,256),item(protocol,1,12),item(protocol,2,12)),
+      listOf("Protocol / revision",item(protocol,3,256),item(protocol,4,12)),
+      listOf("Sample date / local time",data.getString("date"),data.getString("time"),item(protocol,5,128)),
+      listOf("Capture / status",data.getString("source"),data.getString("status")),
+      listOf("Partial reason",data.getString("reason").also { require(it.length <= 256) })) +
+      (0 until fields.length()).map { i ->
+        val row=fields.getJSONArray(i).also { require(it.length() == 2) }
+        listOf(item(row,0,120).also { require(it.isNotBlank()) },item(row,1,256))
+      } + listOf(listOf("Depth (m)", "Temperature (°C)", "Dissolved oxygen (mg/L)", "Skip reason")) + observations
+  }
+
+  private fun verifyExisting(sheet: Sheet, expected: List<List<String>>, columns: Int, firstReading: Int): String {
+    if (sheet.rows < expected.size || sheet.columns < columns) return "sheet_conflict"
+    val actual = values(listOf(sheet.title to "A1:${if (columns == 4) "D" else "C"}${expected.size}")).first()
     // Blanks are omitted at the end of a Sheets row, but are never zero.
     val matches = actual.length() == expected.size && expected.indices.all { i ->
       val row = actual.optJSONArray(i)
-      (0..2).all { j -> (row?.opt(j) ?: "") == expected[i].getOrElse(j) { "" } }
+      (0 until columns).all { j ->
+        val wanted = expected[i].getOrElse(j) { "" }
+        val value = row?.opt(j) ?: ""
+        if (i >= firstReading && j < 3 && wanted.isNotEmpty())
+          value is Number && value.toDouble() == wanted.replace(',', '.').toDouble()
+        else value == wanted
+      }
     }
     return if (matches) "delivered" else "sheet_conflict"
   }
@@ -201,7 +265,7 @@ internal class DemoSheetApi(
     verifyFile(false)
     val tabs = metadata().filter { !it.hidden }
     val appTabs = tabs.filter { it.title.startsWith(PREFIX) && it.rows >= 1 && it.columns >= 1 }.takeLast(20).reversed()
-    val legacyTabs = tabs.filter { !it.title.startsWith(PREFIX) && it.rows >= 26 && it.columns >= 10 }
+    val legacyTabs = tabs.filter { !it.title.startsWith(PREFIX) && !it.title.startsWith("WLCF Intake v1 ") && it.rows >= 26 && it.columns >= 10 }
       .takeLast(20).reversed()
     // The small measurement slice deliberately excludes the example column, initials, notes and exact GPS.
     val samples = JSONArray()

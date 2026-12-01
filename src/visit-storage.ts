@@ -1,4 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { queueVisit, syncSchema } from './sync-storage.ts';
+import type { Submission } from './visit-sync.ts';
 import { fromLegacy, readVisit, type Visit } from './visits.ts';
 
 export type Delivery = { state: 'pending' | 'delivered'; file: string; account: string; payload: string };
@@ -10,6 +12,7 @@ export async function loadLocalVisits(db: SQLiteDatabase): Promise<LocalVisits> 
       CREATE TABLE IF NOT EXISTS field_visits (id TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS field_one_draft ON field_visits(status) WHERE status = 'draft';
       CREATE TABLE IF NOT EXISTS field_visit_upgrade (id INTEGER PRIMARY KEY CHECK (id = 1));
+      ${syncSchema}
       CREATE TABLE IF NOT EXISTS field_demo_delivery (
         id TEXT PRIMARY KEY, file_id TEXT NOT NULL, account TEXT NOT NULL, payload TEXT NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('pending', 'delivered'))
@@ -34,13 +37,17 @@ export async function loadLocalVisits(db: SQLiteDatabase): Promise<LocalVisits> 
   return { draft: visits.find(v => v.status === 'draft') ?? null, history: visits.filter(v => v.status !== 'draft') };
 }
 
-export async function persistVisit(db: SQLiteDatabase, visit: Visit): Promise<void> {
+export async function persistVisit(db: SQLiteDatabase, visit: Visit, submission?: Submission): Promise<void> {
   readVisit(JSON.stringify(visit));
   await db.withExclusiveTransactionAsync(async tx => {
     const result = await tx.runAsync(`INSERT INTO field_visits VALUES (?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET status=excluded.status, payload=excluded.payload WHERE field_visits.status = 'draft'`,
     visit.id, visit.status, JSON.stringify(visit));
     if (result.changes !== 1) throw new Error('A finished visit is read-only');
+    if (submission) {
+      if (visit.status === 'draft' || submission.id !== visit.id) throw new Error('Invalid visit transfer');
+      await queueVisit(tx,submission);
+    }
   });
 }
 
