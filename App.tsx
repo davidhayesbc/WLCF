@@ -18,29 +18,40 @@ import { loadDemoSheet, loadVolunteerInitials, migrate, saveDemoSheet, saveVolun
 import { deviceLocation, type DeviceResult } from './src/device-location';
 import { distanceMetres, fixQuality, simulateFix } from './src/location-model';
 import organizationExample from './design/fixtures/test-wlcf-organization-pack.json';
-import { detailGroups, detailWarning, optionsFor, secchiAverage, type DetailField, type DetailKey, type VisitDetails } from './src/visit-details';
+import { detailGroups, detailWarning, windArrow, optionsFor, secchiAverage, type DetailField, type DetailKey, type VisitDetails } from './src/visit-details';
 
 const INK = '#102b38';
 const TEAL = '#005d58';
 
-function Button({ title, action, secondary = false, disabled = false }: {
-  title: string; action: () => void; secondary?: boolean; disabled?: boolean;
+function Button({ title, action, icon, secondary = false, disabled = false }: {
+  title: string; action: () => void; icon?: string; secondary?: boolean; disabled?: boolean;
 }) {
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
-    onPress={action} style={({ pressed }) => [s.button, secondary && s.secondary, (pressed || disabled) && s.dim]}>
-    <Text style={[s.buttonText, secondary && s.secondaryText]}>{title}</Text>
+    onPress={action} accessibilityLabel={title} style={({ pressed }) => [s.button, secondary && s.secondary, icon && s.iconButton, (pressed || disabled) && s.dim]}>
+    {icon && <Text accessible={false} importantForAccessibility="no" style={[s.buttonIcon, secondary && s.secondaryText]}>{icon}</Text>}
+    <Text style={[s.buttonText, secondary && s.secondaryText, icon && s.iconButtonText]}>{title}</Text>
   </Pressable>;
 }
 
-function Frame({ children }: React.PropsWithChildren) {
+function Frame({ children, compact = false }: React.PropsWithChildren<{ compact?: boolean }>) {
   return <SafeAreaView style={s.safe}>
     <KeyboardAvoidingView style={s.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.layout}>
-        <Text style={s.badge}>DEMO · MADE-UP DATA</Text>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.layout, compact && s.compact]}>
         {children}
       </ScrollView>
     </KeyboardAvoidingView>
   </SafeAreaView>;
+}
+
+function BrandHeader({ logo, name, loading = false }: { logo?: string; name: string; loading?: boolean }) {
+  return <View style={s.brandHeader}>
+    {logo && <View style={s.logoTile}><Image accessible={false} style={s.logo} resizeMode="contain"
+      source={{uri:`data:image/png;base64,${logo}`}} /></View>}
+    <View style={s.brandCopy}>
+      <Text accessibilityRole="header" style={s.brandTitle}>{loading ? 'Field App' : 'Lake visits'}</Text>
+      <Text style={s.brandName}>{name}</Text>
+    </View>
+  </View>;
 }
 
 function GpsCheck({ back }: { back: () => void }) {
@@ -241,7 +252,8 @@ function DetailFieldInput({ field, value, edit, disabled, fieldOptions }: {
   const options = 'optionKey' in field ? optionsFor(field.key, fieldOptions) : null;
   const [expanded, setExpanded] = useState(false);
   const [custom, setCustom] = useState(!!options && value !== '' && !options.includes(value));
-  const hint = 'hint' in field ? field.hint : '';
+  const hint = ['secchiReported', 'ysiBarometerUnit'].includes(field.key) && 'hint' in field ? field.hint : '';
+  const direction = (label: string) => field.key === 'windDirection' ? windArrow(label) : undefined;
   const warning = detailWarning(field, value);
   return <View style={s.detailField}>
     <Text style={s.label}>{field.label}</Text>
@@ -250,14 +262,15 @@ function DetailFieldInput({ field, value, edit, disabled, fieldOptions }: {
       <Pressable accessibilityRole="button" accessibilityLabel={`${field.label}: ${value || 'Not recorded'}`}
         accessibilityState={{ expanded, disabled }} disabled={disabled} onPress={() => setExpanded(v => !v)}
         style={[s.button, s.secondary, disabled && s.dim]}>
-        <Text style={[s.buttonText, s.secondaryText]}>{value || 'Not recorded'} {expanded ? '▴' : '▾'}</Text>
+        <Text style={[s.buttonText, s.secondaryText]}>{direction(value) ? `${direction(value)}  ` : ''}{value || 'Not recorded'} {expanded ? '▴' : '▾'}</Text>
       </Pressable>
       {expanded && <View style={s.detailField}>
         {['', ...options].map(option => <Pressable key={option} accessibilityRole="button"
-          accessibilityState={{ selected: option === value, disabled }} disabled={disabled}
-          style={[s.button, s.secondary, option === value && s.choiceSelected]}
+          accessibilityLabel={option || 'Not recorded'} accessibilityState={{ selected: option === value, disabled }} disabled={disabled}
+          style={[s.button, s.secondary, direction(option) && s.iconButton, option === value && s.choiceSelected]}
           onPress={() => { setCustom(false); setExpanded(false); edit(option); }}>
-          <Text style={[s.buttonText, s.secondaryText]}>{option || 'Not recorded'}</Text>
+          {direction(option) && <Text accessible={false} importantForAccessibility="no" style={[s.buttonIcon, s.secondaryText]}>{direction(option)}</Text>}
+          <Text style={[s.buttonText, s.secondaryText, direction(option) && s.iconButtonText]}>{option || 'Not recorded'}</Text>
         </Pressable>)}
         {'allowCustom' in field && <Button title="Other: enter observation" secondary disabled={disabled}
           action={() => { setExpanded(false); setCustom(true); }} />}
@@ -282,10 +295,10 @@ function Details({ draft, navigate, edit, saveText, retry, busy, pause, stationH
   const conditions = [...detailGroups[0].fields.filter(f => f.key === 'date' || f.key === 'time' || f.key === 'initials'), ...detailGroups[1].fields];
   return <Frame key={section}>
     <Text accessibilityRole="header" style={s.title}>Visit details</Text>
-    <Text style={s.lead}>{station.lake} · {station.name}</Text>
-    <Text style={s.body}>{source === 'paper' ? 'From paper. Use the original date and time. No GPS is used.' : 'Enter the conditions you observed. Date and time are editable.'}</Text>
-    <SaveFeedback text={saveText} retry={retry} busy={busy} />
-    {section === 0 && source === 'field' && <Button secondary title="Directions & station" action={stationHelp} disabled={busy} />}
+    <Text style={s.meta}>{station.lake} · {station.name}</Text>
+    {source === 'paper' && <Text style={s.meta}>From paper · Use the original date and time</Text>}
+    <SaveFeedback text={saveText === 'Saved on this phone' ? '' : saveText} retry={retry} busy={busy} />
+    {section === 0 && source === 'field' && <Button secondary title="Directions & station" icon="↗" action={stationHelp} disabled={busy} />}
     <Text accessibilityRole="header" style={s.lead}>{section === 0 ? 'Conditions' : 'Water & instrument'}</Text>
     <View style={s.card}>
       {(section === 0 ? conditions : water).map(field => <DetailFieldInput key={field.key} field={field} value={details[field.key] ?? ''}
@@ -299,6 +312,7 @@ function Details({ draft, navigate, edit, saveText, retry, busy, pause, stationH
   </Frame>;
 }
 function SaveFeedback({ text, retry, busy }: { text: string; retry: () => void; busy: boolean }) {
+  if (!text) return null;
   return <><Text accessibilityLiveRegion="polite" style={text.startsWith('Could not') ? s.warning : s.status}>{text}</Text>
     {text.startsWith('Could not') && <Button title="Retry local save" action={retry} secondary disabled={busy} />}</>;
 }
@@ -628,22 +642,19 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   if(screen==='home'){
     const brand=activePack?.branding?.logo??(!activePack?organizationExample.branding.logo:undefined);
     return <Frame>
-      {brand && <Image accessible={false} style={s.logo} resizeMode="contain" source={{uri:`data:image/png;base64,${brand.base64}`}} />}
-      <Text style={s.label}>{activePack?.organization.displayName ?? 'Whistler Lakes Conservation Foundation'}</Text>
-      <Text accessibilityRole="header" style={s.title}>Lake visits</Text>
-      <Text style={s.body}>Ready to work offline</Text>
+      <BrandHeader logo={brand?.base64} name={activePack?.organization.displayName ?? 'Whistler Lakes Conservation Foundation'} />
       {packWarning && <Text style={s.warning}>Some imported lake data could not be loaded. The built-in demo is available; check Settings.</Text>}
-      {draft && <View style={s.card}>
-        <Text style={s.lead}>Visit in progress</Text>
-        <Text style={s.body}>{draft.station.lake} · {draft.details.date||'Date not entered'}</Text>
-        <Text style={s.body}>{draft.lastScreen==='depth'?`Next: ${draft.observations[draft.cursor].depth||'unspecified'} m`:draft.lastScreen==='review'?'Ready to review':'Visit details'}{draft.source==='paper'?' · From paper':''}</Text>
-        <Button title="Resume visit" action={()=>setScreen(draft.lastScreen)} />
+      {draft && <View style={[s.card, s.resumeCard]}>
+        <Text accessibilityRole="header" style={s.lead}>Visit in progress</Text>
+        <Text style={s.meta}>{draft.station.lake} · {draft.details.date||'No date yet'}</Text>
+        <Text style={s.meta}>{draft.lastScreen==='depth'?`Next: ${draft.observations[draft.cursor].depth||'unspecified'} m`:draft.lastScreen==='review'?'Ready to review':'Visit details'}{draft.source==='paper'?' · From paper':''}</Text>
+        <Button title="Resume visit" icon="▶" action={()=>setScreen(draft.lastScreen)} />
       </View>}
-      <Button title="New visit" action={()=>begin('field')} disabled={!!draft} secondary={!!draft} />
-      <Button title="Past visits" action={()=>begin('history')} secondary />
-      <Button title="Enter from paper" action={()=>begin('paper')} disabled={!!draft} secondary />
-      {draft && <Text style={s.data}>Finish the current draft before starting another.</Text>}
-      <Button title="Settings & diagnostics" action={()=>setScreen('settings')} secondary />
+      <Button title="New visit" icon="+" action={()=>begin('field')} disabled={!!draft} secondary={!!draft} />
+      <Button title="Past visits" icon="◷" action={()=>begin('history')} secondary />
+      <Button title="Enter from paper" icon="▤" action={()=>begin('paper')} disabled={!!draft} secondary />
+      {draft && <Text style={s.meta}>One draft at a time.</Text>}
+      <Button title="Settings & diagnostics" icon="⚙" action={()=>setScreen('settings')} secondary />
     </Frame>;
   }
   if(screen==='lake'){
@@ -746,21 +757,27 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   if(screen==='depth'&&draft){
     const obs=draft.observations[draft.cursor];
     const prior=draft.observations.slice(0,draft.cursor).findLast(o=>o.recorded);
-    return <Frame key={`${draft.id}-${draft.cursor}`}>
-      {renderHeading('Depth reading')}
-      <Text accessibilityRole="header" style={s.depth}>{obs.depth||'—'} m</Text>
-      <Text style={s.body}>{draft.cursor+1} of {draft.observations.length}{prior?` · Last saved: ${prior.depth} m`:''}</Text>
-      {report}
-      <Text style={s.label}>Temperature (°C)</Text>
-      <TextInput accessibilityLabel="Temperature in degrees Celsius" keyboardType={numberKeyboard} style={s.input} value={obs.temperature} maxLength={32} editable={!busy} onChangeText={v=>typeReading('temperature',v)} />
-      <Text style={s.label}>Dissolved oxygen (mg/L)</Text>
-      <TextInput accessibilityLabel="Dissolved oxygen in milligrams per litre" keyboardType={numberKeyboard} style={s.input} value={obs.oxygen} maxLength={32} editable={!busy} onChangeText={v=>typeReading('oxygen',v)} />
+    return <Frame key={`${draft.id}-${draft.cursor}`} compact>
+      <Text style={s.meta}>{draft.station.lake} · {draft.station.name}{draft.source==='paper'?' · From paper':''}</Text>
+      <View style={s.depthPanel}>
+        <Text accessibilityRole="header" style={s.depth}>{obs.depth||'—'} m</Text>
+        <Text style={s.meta}>Depth {draft.cursor+1} of {draft.observations.length}{prior?` · Last saved: ${prior.depth} m`:''}</Text>
+      </View>
+      <View style={s.detailField}>
+        <Text style={s.label}>Temperature (°C)</Text>
+        <TextInput accessibilityLabel="Temperature in degrees Celsius" keyboardType={numberKeyboard} style={[s.input, s.readingInput]} value={obs.temperature} maxLength={32} editable={!busy} onChangeText={v=>typeReading('temperature',v)} />
+      </View>
+      <View style={s.detailField}>
+        <Text style={s.label}>Dissolved oxygen (mg/L)</Text>
+        <TextInput accessibilityLabel="Dissolved oxygen in milligrams per litre" keyboardType={numberKeyboard} style={[s.input, s.readingInput]} value={obs.oxygen} maxLength={32} editable={!busy} onChangeText={v=>typeReading('oxygen',v)} />
+      </View>
+      {save !== 'saved' && report}
       {!!warning&&<Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
-      <Button title={draft.cursor+1===draft.observations.length?'Save & review':'Save & next depth'} action={advanceReading} disabled={busy} />
-      <Button title="Pause visit" action={pause} secondary disabled={busy} />
-      <Button title="Saved depths & corrections" action={()=>setScreen('lookup')} secondary disabled={busy} />
-      <Button title={toolsOpen?'Hide reading options':'More reading options'} action={()=>setToolsOpen(t=>!t)} secondary disabled={busy} />
+      <Button title={draft.cursor+1===draft.observations.length?'Save & review':'Save & next depth'} icon="→" action={advanceReading} disabled={busy} />
+      <Button title="Pause visit" action={pause} icon="Ⅱ" secondary disabled={busy} />
+      <Button title={toolsOpen?'Hide reading tools':'Reading tools'} icon={toolsOpen?'▴':'▾'} action={()=>setToolsOpen(t=>!t)} secondary disabled={busy} />
       {toolsOpen&&<View style={s.card}>
+        <Button title="Saved depths & corrections" action={()=>setScreen('lookup')} secondary disabled={busy} />
         <Text style={s.label}>Actual depth (m)</Text>
         <TextInput accessibilityLabel="Actual depth in metres" keyboardType={numberKeyboard} style={s.input} value={obs.depth} maxLength={32} editable={!busy} onChangeText={v=>typeReading('depth',v)} />
         <Button title="Mark depth not measured" secondary disabled={busy} action={()=>{
@@ -847,8 +864,7 @@ function Bootstrap() {
     <Text style={s.body}>Your saved data was not reset. Retry opening local storage.</Text>
     <Button title="Retry opening" action={() => { setData(null); setAttempt(n => n + 1); }} />
   </Frame>;
-  if (!data) return <Frame><Image accessible={false} style={s.logo} resizeMode="contain"
-    source={{uri:`data:image/png;base64,${organizationExample.branding.logo.base64}`}} /><Text style={s.label}>Whistler Lakes Conservation Foundation</Text>
+  if (!data) return <Frame><BrandHeader logo={organizationExample.branding.logo.base64} name="Whistler Lakes Conservation Foundation" loading />
     <ActivityIndicator color={TEAL} /><Text style={s.body}>Opening local storage…</Text></Frame>;
   return <Demo db={data.db} local={data.local} initialInitials={data.initials} initialDemoSheet={data.demoSheet} initialPack={data.pack} initialSetups={data.setups} packError={data.packError} />;
 }
@@ -858,17 +874,26 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  logo: { width: 100, height: 95, alignSelf: 'center' },
+  brandHeader: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: '#103d3c', borderRadius: 20, padding: 16 },
+  logoTile: { width: 70, height: 70, borderRadius: 15, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center' },
+  logo: { width: 60, height: 60 },
+  brandCopy: { flex: 1 },
+  brandTitle: { fontSize: 28, fontWeight: '800', color: '#fff' },
+  brandName: { fontSize: 15, lineHeight: 20, color: '#dcf2ed', marginTop: 3 },
+  resumeCard: { backgroundColor: '#e6f2ed', borderColor: '#a2c7b8' },
   chart: { height: 180, borderLeftWidth: 1, borderBottomWidth: 1, borderColor: '#42747b' },
   gridLine: { position: 'absolute', width: '100%', height: 1, backgroundColor: '#a4c0b7' },
   dot: { width: 10, height: 10, marginLeft: -5, marginTop: -5, position: 'absolute', borderRadius: 8, backgroundColor: TEAL },
   ring: { width: 16, height: 16, marginLeft: -8, marginTop: -8, borderWidth: 2, borderColor: TEAL, backgroundColor: '#fff' },
   safe: { flex: 1, backgroundColor: '#f4f8fa' }, fill: { flex: 1 },
   layout: { paddingHorizontal: 20, paddingVertical: 16, gap: 14, alignSelf: 'center', width: '100%', maxWidth: 580 },
-  badge: { fontSize: 15, fontWeight: '800', color: '#603906', backgroundColor: '#ffedba', padding: 9, alignSelf: 'flex-start', borderRadius: 7 },
+  compact: { gap: 11 },
+  meta: { fontSize: 15, lineHeight: 21, color: '#395762' },
+  depthPanel: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, backgroundColor: '#e6f2ed', alignItems: 'center' },
+  readingInput: { backgroundColor: '#fff', minHeight: 58, fontSize: 26 },
   title: { fontSize: 34, fontWeight: '800', color: INK },
   lead: { fontSize: 23, fontWeight: '800', color: INK },
-  depth: { fontSize: 40, fontWeight: '800', color: INK },
+  depth: { fontSize: 52, fontWeight: '800', color: INK },
   body: { fontSize: 18, lineHeight: 26, color: INK },
   label: { fontSize: 18, fontWeight: '700', color: INK },
   card: { backgroundColor: '#fff', borderRadius: 14, borderColor: '#afc3ca', borderWidth: 1, padding: 15, gap: 12 },
@@ -881,6 +906,9 @@ const s = StyleSheet.create({
   dim: { opacity: 0.58 },
   buttonText: { fontSize: 18, fontWeight: '800', color: '#fff', textAlign: 'center' },
   secondaryText: { color: INK },
+  iconButton: { flexDirection: 'row', justifyContent: 'flex-start', gap: 12, paddingHorizontal: 16 },
+  iconButtonText: { flex: 1, textAlign: 'left' },
+  buttonIcon: { fontSize: 22, fontWeight: '700', color: '#fff', width: 30, textAlign: 'center' },
   status: { fontSize: 17, fontWeight: '700', color: '#24574b' },
   warning: { fontSize: 17, fontWeight: '700', color: '#872c16' },
   data: { fontSize: 17, color: INK },

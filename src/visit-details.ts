@@ -103,3 +103,14 @@ export function samplingDefaults(now: Date, timeZone: string): Pick<VisitDetails
     return {};
   }
 }
+
+const windPoints: ReadonlyMap<string, string> = new Map([
+    ['north', '↑'], ['n', '↑'], ['northeast', '↗'], ['ne', '↗'], ['east', '→'], ['e', '→'],
+    ['southeast', '↘'], ['se', '↘'], ['south', '↓'], ['s', '↓'], ['southwest', '↙'], ['sw', '↙'],
+    ['west', '←'], ['w', '←'], ['northwest', '↖'], ['nw', '↖'],
+]);
+
+/** Compass points to where the wind comes from; labels and stored values stay unchanged. */
+export function windArrow(label: string): string | undefined {
+  return windPoints.get(label.trim().toLowerCase().replace(/[\s-]+/g, ''));
+}

@@ -5,13 +5,17 @@
 | Board | Screens |
 | --- | --- |
 | [01 · Start a visit](01-start.svg) | Logo splash, Home and lake/station selection |
-| [02 · Visit details](02-visit-details.svg) | Conditions, water and instrument fields, optional station and GPS help |
+| [02 · Visit details](02-visit-details.svg) | Compact Conditions, expanded wind directions, water and instrument, optional GPS help |
 | [03 · Read and save](03-read-and-save.svg) | One depth at a time, review, local save |
 | [04 · Past visits and paper](04-past-and-paper.svg) | History list, depth profile, the shared Visit Details screen in paper mode |
 | [05 · Diagnostics](05-diagnostics.svg) | Diagnostics home, foreground GPS test, Google authorization and sandbox file check |
 | [06 · Details and exceptions](06-details-and-exceptions.svg) | Secchi and calibration, exact readings table, partial finish |
 | [07 · Lake data settings](07-lake-data.svg) | Settings, JSON file or public URL, shared preview and explicit confirmation |
 | [08 · Demo Sheet](08-demo-sheet.svg) | Explicit synthetic send and read-only sample history from the demo Sheet |
+
+## Field screen polish
+
+The app no longer repeats a global demo banner. The built-in Demo Lake, simulated station controls and demo Sheet actions still identify test data at the point of use. Home has a single organization header and distinct, labelled action icons. An active draft gets the primary Resume action; new and paper visits stay disabled until it is finished. Conditions keep the units and validation but drop routine explanatory copy. Compass arrows supplement the wind direction labels and point to the direction the wind comes from. Depth entry puts the depth and both inputs first, followed by Save, Pause and optional Reading tools. Saved depths and corrections are inside Reading tools.
 
 ## Start here
 

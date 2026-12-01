@@ -154,7 +154,6 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
   const logo = preview?.pack.branding?.logo;
   const count = new Set(pack?.stations.map(s => s.lake)).size;
   return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-    <Text style={styles.badge}>DEMO · SETTINGS</Text>
     <Text accessibilityRole="header" style={styles.heading}>{preview ? 'Review lake data' : 'Lake data'}</Text>
     <Text style={styles.body}>{preview ?
       'Check this is the test pack you meant to load. Nothing changes until you tap Use this pack.' :
@@ -221,7 +220,6 @@ export default StationPackSettings;
 
 const styles = StyleSheet.create({
   page: { paddingHorizontal: 22, paddingTop: 20, paddingBottom: 42, gap: 14, flexGrow: 1, backgroundColor: '#f9fcfa' },
-  badge: { color: '#075649', fontSize: 13, fontWeight: '800', letterSpacing: 0.7 },
   heading: { color: '#102b32', fontSize: 30, fontWeight: '800' },
   body: { color: '#36565a', fontSize: 16, lineHeight: 23 },
   card: { borderRadius: 14, padding: 16, backgroundColor: '#e6f1ed', gap: 5 },

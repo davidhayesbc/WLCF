@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isDraft, newDraft } from '../src/model.ts';
-import { detailGroups, detailWarning, optionsFor, samplingDefaults, secchiAverage, validVisitDetails } from '../src/visit-details.ts';
+import { detailGroups, detailWarning, optionsFor, samplingDefaults, windArrow, secchiAverage, validVisitDetails } from '../src/visit-details.ts';
 
 test('older drafts still load and raw observations keep zero, notes and mixed surface', () => {
   const { details: _details, ...old } = newDraft();
@@ -47,4 +47,12 @@ test('sampling defaults follow station-local midnight and daylight saving', () =
   assert.deepEqual(samplingDefaults(new Date('invalid'), 'America/Vancouver'), {});
   assert.deepEqual(samplingDefaults(new Date(0), 'not/a/zone'), {});
   assert.equal(newDraft('AB', { date: '2026-07-20', time: '10:40' }).details?.initials, 'AB');
+});
+
+test('wind arrows cover the compass without guessing for custom or blank observations', () => {
+  assert.deepEqual(optionsFor('windDirection', null).map(windArrow), ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖']);
+  assert.equal(windArrow(' NE '), '↗');
+  assert.equal(windArrow('south-west'), '↙');
+  assert.equal(windArrow('gusting across the dock'), undefined);
+  assert.equal(windArrow(''), undefined);
 });
