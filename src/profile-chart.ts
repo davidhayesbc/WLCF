@@ -30,10 +30,13 @@ export function profileChart(rows: Observation[], quantity: ProfileQuantity) {
   }
   if (!count) return null;
 
-  const minStep = Math.max(1, deepest) / 4;
+  // Label shallow profiles every metre. For deeper profiles, keep the same
+  // whole-metre convention with fewer, evenly spaced grid lines.
+  const wholeDepth = Math.max(1, Math.ceil(deepest));
+  const minStep = wholeDepth <= 5 ? 1 : Math.ceil(wholeDepth / 4);
   const magnitude = 10 ** Math.floor(Math.log10(minStep));
-  const step = ([1, 1.25, 2, 2.5, 3, 4, 5, 7.5, 10].find(n => n * magnitude >= minStep) ?? 10) * magnitude;
-  const depthMax = 4 * step;
+  const step = ([1, 2, 3, 4, 5, 10].find(n => n * magnitude >= minStep) ?? 10) * magnitude;
+  const intervals = Math.ceil(wholeDepth / step);
   const depthPosition = (ratio: number) => 6 + 88 * ratio;
   const valuePosition = (ratio: number) => 14 + 72 * ratio;
   const measurementTicks = (xmin === xmax ? [{ value: xmin, ratio: .5 }] :
@@ -43,12 +46,14 @@ export function profileChart(rows: Observation[], quantity: ProfileQuantity) {
 
   return {
     count,
-    depthTicks: [0, 1, 2, 3, 4].map(i => ({ label: tickLabel(i * step), position: depthPosition(i / 4) })),
+    depthTicks: Array.from({ length: intervals + 1 }, (_, i) => ({
+      label: String(i * step), position: depthPosition(i / intervals),
+    })),
     measurementTicks,
     points: Array.from(dots, ([key, p]) => ({
       key, count: p.count,
       left: valuePosition(xmin === xmax ? .5 : (p.x - xmin) / (xmax - xmin)),
-      top: depthPosition(p.y / depthMax),
+      top: depthPosition((p.y / step) / intervals),
     })),
   };
 }

@@ -32,3 +32,27 @@ test('constant values get one centered label and overlapping samples retain thei
 test('an unavailable metric or an invalid depth does not add a plot point', () => {
   assert.equal(profileChart([row('2', '14', ''), row('-1', '', '10'), row('', '', '5')], 'oxygen'), null);
 });
+
+test('a 0 to 5 m profile shows every whole metre, aligned to both sets of readings', () => {
+  const rows = Array.from({ length: 6 }, (_, i) => row(String(i), String(16 - i), String(8 - i)));
+  for (const quantity of ['temperature', 'oxygen'] as const) {
+    const plot = profileChart(rows, quantity)!;
+    assert.deepEqual(plot.depthTicks.map(t => t.label), ['0', '1', '2', '3', '4', '5']);
+    assert.deepEqual(plot.points.map(p => p.top), plot.depthTicks.map(t => t.position));
+  }
+});
+
+test('fractional samples keep their exact position between whole-metre ticks', () => {
+  const plot = profileChart([row('0', '16', '8'), row('2.4', '15', '7')], 'temperature')!;
+  assert.deepEqual(plot.depthTicks.map(t => t.label), ['0', '1', '2', '3']);
+  assert.ok(plot.points[1].top > plot.depthTicks[2].position);
+  assert.ok(plot.points[1].top < plot.depthTicks[3].position);
+  assert.ok(Math.abs(plot.points[1].top - (6 + 88 * (2.4 / 3))) < 1e-9);
+});
+
+test('deeper profiles stay readable, and missing intermediate depths draw no points', () => {
+  const plot = profileChart([row('0', '15', '8'), row('19', '5', '4')], 'temperature')!;
+  assert.deepEqual(plot.depthTicks.map(t => t.label), ['0', '5', '10', '15', '20']);
+  assert.equal(plot.points.length, 2);
+  assert.ok(plot.points[1].top < plot.depthTicks.at(-1)!.position);
+});
