@@ -75,6 +75,28 @@ export function parseSamples(input: unknown): RemoteProfile[] {
         const o = sampleObservations(v.readings);
         if (o.length) profiles.push(nativeProfile('sample-app-' + v.id, { ...bundledStation, bundledDemo:false }, validDate(v.date), validTime(v.time), o, v.source, v.status));
       } catch { /* malformed rows are not visits */ }
+    } else if (sample.kind === 'intake' && typeof sample.payload === 'string' && sample.payload.length <= 40000) {
+      try {
+        const v = JSON.parse(sample.payload);
+        if (!v || typeof v.id !== 'string' || !idPattern.test(v.id) || !Array.isArray(v.station)
+          || v.station.length !== 4 || !Array.isArray(v.observations) || v.observations.length > 300
+          || !['field','paper'].includes(v.source) || !['complete','partial'].includes(v.status)
+          || !validDate(v.date) || !validTime(v.time)) continue;
+        const [organization,lake,name,id] = v.station.map((x: unknown) => clean(x,256));
+        if (!(organization && lake && name && id)) continue;
+        const observations: Observation[] = v.observations.flatMap((r: unknown) => {
+          if (!Array.isArray(r) || r.length !== 4) return [];
+          const measured = sampleObservations([r]);
+          if (measured.length && r[3] === '') return measured;
+          const depth = numeric(r[0]);
+          if (!depth || Number(depth.replace(',', '.')) < 0 || r[1] !== '' || r[2] !== ''
+            || (r[3] !== 'not-reached' && r[3] !== 'not-measured')) return [];
+          return [{depth,temperature:'',oxygen:'',recorded:false,skipReason:r[3]}];
+        });
+        if (observations.some(o => o.recorded)) profiles.push(nativeProfile(
+          'sample-intake-' + v.id, {...bundledStation, organization,lake,name,id,bundledDemo:false},
+          v.date,v.time,observations,v.source,v.status));
+      } catch { /* malformed rows are not visits */ }
     } else if (sample.kind === 'legacy' && Number.isInteger(sample.sampleId) && Array.isArray(sample.identity) && Array.isArray(sample.profile)) {
       const identity: unknown[] = sample.identity;
       const one = (i: number) => Array.isArray(identity[i]) ? identity[i][0] : undefined;
@@ -92,10 +114,12 @@ export function parseSamples(input: unknown): RemoteProfile[] {
   return Array.from(new Map(profiles.map(p => [p.key, p])).values());
 }
 
-/** Per-lake workbooks expose matching legacy observations only, never generic Demo Lake app rows. */
-export function samplesForLake(profiles: RemoteProfile[], name: string, setupKey: string): RemoteProfile[] {
+/** Lake workbooks expose matching legacy and intake profiles, not standalone Demo Lake rows. */
+export function samplesForLake(profiles: RemoteProfile[], name: string, setupKey: string, organization?: string): RemoteProfile[] {
   const compare = (text: string) => text.normalize('NFC').trim().toLowerCase();
-  return profiles.filter(p => p.key.startsWith('sample-legacy-') && compare(p.visit.station.lake) === compare(name))
+  return profiles.filter(p => compare(p.visit.station.lake) === compare(name)
+    && (p.key.startsWith('sample-legacy-') || (p.key.startsWith('sample-intake-') && !!organization
+      && compare(p.visit.station.organization) === compare(organization))))
     .map(p => ({...p, visit: {...p.visit, station: {...p.visit.station, lake: name, lakeSetupKey: setupKey}}}));
 }
 
@@ -110,8 +134,8 @@ function sampleObservations(rows: unknown[]): Observation[] {
 export const sheetStatus: Record<string,string> = {
   prompt_closed:'Google closed the chooser. No confirmation was received.',
   prompt_missing:'Google did not return an authorization result.',
-  no_selection:'Choose the configured demo Sheet in Google.',
-  wrong_file:'That was not the configured demo Sheet.',
+  no_selection:'Choose the configured Sheet in Google.',
+  wrong_file:'That was not the configured Sheet.',
   not_native:'Use a native Google Sheet, not an Excel file.',
   not_editor:'An editor Google account is needed to send.',
   account_changed:'Choose the same Google account used to start this send. Nothing was rerouted.',
@@ -121,7 +145,7 @@ export const sheetStatus: Record<string,string> = {
   sheet_size:'The demo workbook is too large to check safely.',
   sheet_busy:'Google is busy. Try again later.',
   sheet_unavailable:'Could not confirm the request. Check internet access or try again later.',
-  not_found:'This Google account cannot find the demo Sheet.',
+  not_found:'This Google account cannot find the configured Sheet.',
   authorization:'Google did not grant access. Check the test account and try again.',
   invalid:'The saved visit cannot be transferred in the demo format.',
   busy:'A Google check is already running.',

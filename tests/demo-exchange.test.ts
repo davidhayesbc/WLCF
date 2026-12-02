@@ -107,3 +107,21 @@ test('a setup exposes only the selected lake from its workbook, never generic ap
   assert.equal(makeDemoPayload(alpha[0].visit),null);
   assert.equal(samplesForLake(all,'Unrelated','lake:example:unrelated').length,0);
 });
+
+test('intake history filters organization and lake and preserves partial, zero and skipped depths', () => {
+  const payload = {id:'intake-test-0001',station:['Fictional','Synthetic Lake','Dock','TEST-DOCK'],
+    date:'2026-11-15',time:'16:30',source:'paper',status:'partial',
+    observations:[['1','8.4','0',''],['2','7.2','',''],['3','','','not-reached']]};
+  const parsed = parseSamples([{kind:'intake',payload:JSON.stringify(payload)}]);
+  assert.equal(parsed.length,1);
+  assert.deepEqual(samplesForLake(parsed,'Other lake','key','Fictional'),[]);
+  assert.deepEqual(samplesForLake(parsed,'Synthetic Lake','key','Other org'),[]);
+  const visit=samplesForLake(parsed,'Synthetic Lake','lake:test:synthetic','Fictional')[0].visit;
+  assert.equal(visit.station.lakeSetupKey,'lake:test:synthetic');
+  assert.equal(visit.status,'partial');
+  assert.equal(visit.source,'paper');
+  assert.deepEqual(visit.observations.map(o=>[o.oxygen,o.recorded,o.skipReason]),[
+    ['0',true,undefined],['',true,undefined],['',false,'not-reached'],
+  ]);
+  assert.equal(makeDemoPayload(visit),null);
+});

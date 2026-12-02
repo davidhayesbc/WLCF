@@ -17,6 +17,7 @@ internal class DemoSheetApi(
   companion object {
     private const val MIME = "application/vnd.google-apps.spreadsheet"
     private const val PREFIX = "WLCF Demo v1 "
+    private const val INTAKE = "WLCF Intake v1 "
     private const val MAX = 1048576
     private val validId = Regex("[a-z0-9-]{8,80}")
     private val number = Regex("[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)")
@@ -134,9 +135,11 @@ internal class DemoSheetApi(
     }
   }
 
-  fun connect(): String = protect {
+  fun connect(expectedActor: String = ""): String = protect {
     verifyFile(true)
-    JSONObject().put("status", "connected").put("actor", actor()).toString()
+    val current = actor()
+    if (expectedActor.isNotEmpty() && current != expectedActor) return@protect "account_changed"
+    JSONObject().put("status", "connected").put("actor", current).toString()
   }
 
   fun submit(expectedActor: String, id: String, payload: String): String =
@@ -153,7 +156,7 @@ internal class DemoSheetApi(
     val firstReading = if (field) expected.indexOfFirst { it.size == 4 && it[0] == "Depth (m)" } + 1 else Int.MAX_VALUE
     verifyFile(true)
     if (actor() != expectedActor) return@protect "account_changed"
-    val title = if (field) "WLCF Intake v1 $id" else PREFIX + id
+    val title = if (field) INTAKE + id else PREFIX + id
     val current = metadata().find { it.title == title }
     if (current != null) return@protect verifyExisting(current, expected, columns, firstReading)
 
@@ -261,14 +264,32 @@ internal class DemoSheetApi(
     return if (matches) "delivered" else "sheet_conflict"
   }
 
-  fun history(): String = protect {
+  fun history(includeIntake: Boolean = false): String = protect {
     verifyFile(false)
     val tabs = metadata().filter { !it.hidden }
-    val appTabs = tabs.filter { it.title.startsWith(PREFIX) && it.rows >= 1 && it.columns >= 1 }.takeLast(20).reversed()
-    val legacyTabs = tabs.filter { !it.title.startsWith(PREFIX) && !it.title.startsWith("WLCF Intake v1 ") && it.rows >= 26 && it.columns >= 10 }
+    val intakeTabs = if (includeIntake) tabs.filter { it.title.startsWith(INTAKE) && it.rows >= 2 && it.columns >= 4 }.takeLast(12).reversed() else emptyList()
+    val appTabs = if (includeIntake) emptyList() else tabs.filter { it.title.startsWith(PREFIX) && it.rows >= 1 && it.columns >= 1 }.takeLast(20).reversed()
+    val legacyTabs = tabs.filter { !it.title.startsWith(PREFIX) && !it.title.startsWith(INTAKE) && it.rows >= 26 && it.columns >= 10 }
       .takeLast(20).reversed()
     // The small measurement slice deliberately excludes the example column, initials, notes and exact GPS.
     val samples = JSONArray()
+    for (batch in intakeTabs.chunked(3)) {
+      val cells = values(batch.map { it.title to "A1:D2" })
+      for ((i, tab) in batch.withIndex()) {
+        val id = tab.title.removePrefix(INTAKE)
+        val cell = cells[i].optJSONArray(0)?.optString(0) ?: continue
+        val marker = cells[i].optJSONArray(1) ?: continue
+        if (!validId.matches(id) || !runCatching { fieldRows(cell, id) }.isSuccess
+          || marker.optString(0) != "WLCF · intake visit" || marker.optString(1) != id
+          || marker.optString(2) != "Revision 1" || marker.optString(3) != hash(cell)) continue
+        val data = JSONObject(cell)
+        // Expose profile values only, not initials, notes or other field metadata.
+        val safe = JSONObject().put("id", id)
+        for (key in listOf("date", "time", "source", "status")) safe.put(key, data.getString(key))
+        safe.put("station", data.getJSONArray("station")).put("observations", data.getJSONArray("observations"))
+        samples.put(JSONObject().put("kind", "intake").put("payload", safe.toString()))
+      }
+    }
     val appCells = values(appTabs.map { it.title to "A1" })
     for ((i, tab) in appTabs.withIndex()) {
       val cell = appCells[i].optJSONArray(0)?.optString(0) ?: continue
@@ -291,7 +312,7 @@ internal class DemoSheetApi(
       }
     }
     JSONObject().put("status", "loaded").put("samples", samples)
-      .put("limited", appTabs.size + legacyTabs.size < tabs.size).toString()
+      .put("limited", appTabs.size + intakeTabs.size + legacyTabs.size < tabs.size).toString()
   }
 
   private inline fun protect(f: () -> String): String = try { f() }
