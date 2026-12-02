@@ -9,13 +9,13 @@ import { authorizationDiagnostic, demoSheetConfigId, sandboxFileId } from './src
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { VisitHistoryList, VisitProfileUI } from './src/VisitHistoryUI';
 import { VisitDetailsUI, VisitStepIndicator } from './src/VisitDetailsUI';
-import { loadLocalVisits, persistVisit, removeDraft, loadDelivery, pinDelivery, confirmDelivery, type Delivery, type LocalVisits } from './src/visit-storage';
+import { loadLocalVisits, persistVisit, queueSavedLakeVisits, removeDraft, loadDelivery, pinDelivery, confirmDelivery, type Delivery, type LocalVisits } from './src/visit-storage';
 import { disableRoute, loadRoutes, loadSyncItems, retryPinned, saveRoute, writeSyncState } from './src/sync-storage';
 import { googleDelivery, isActor, makeSyncRunner, prepareSubmission, scopeFor, sheetsProvider, syncLabel,
   type Destination, type Submission, type SyncItem, type VisitProvider } from './src/visit-sync';
 import { bundledStation, finishVisit, newVisit, newVisitId, recordObservation, sortedHistory, observationState, summarizeObservations, samplingTimeStatus, skipObservation, skipRemainingDeeper, skipReasonLabel, type SkipReason, type Observation, type StationSnapshot, type Visit } from './src/visits';
 import { googleResult, makeDemoPayload, parseSamples, samplesForLake, sheetStatus, type RemoteProfile } from './src/demo-exchange';
-import { destinationFor, lakeConsent, lakeConsentScope, lakeConsentSeason, lakeWorkbook } from './src/lake-workbook';
+import { destinationFor, lakeConsent, lakeWorkbook } from './src/lake-workbook';
 import { StationPackSettings } from './src/StationPackSettings';
 import { loadLakeSetups, loadStationPack } from './src/station-pack-storage';
 import { stationPackKey, type StationPack } from './src/station-pack';
@@ -431,6 +431,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   const [routes,setRoutes] = useState<Destination[]>([]);
   const [syncItems,setSyncItems] = useState<SyncItem[]>([]);
   const [syncError,setSyncError] = useState('');
+  const [syncNotice,setSyncNotice] = useState('');
   const [syncBusy,setSyncBusy] = useState(false);
   const [syncLake,setSyncLake] = useState('');
   const [syncScope,setSyncScope] = useState('');
@@ -471,7 +472,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     return ()=>{clearInterval(timer);change.remove();};
   },[syncModule,waiting,syncRunner]);
 
-  function openSync(from: typeof syncReturn) { setSyncReturn(from); setScreen('sync'); }
+  function openSync(from: typeof syncReturn) { setSyncNotice(''); setSyncReturn(from); setScreen('sync'); }
   async function handleSync(action:()=>Promise<void>) {
     if (syncSetup.current || manuallySyncing.current) return;
     syncSetup.current = true;setSyncBusy(true);setSyncError('');
@@ -496,16 +497,22 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
       setRoutes(await loadRoutes(db));setSyncTarget('');
     });
   }
+  async function refreshQueuedLakeVisits(pack: Extract<StationPack,{schemaVersion:3}>, actor?: string) {
+    const queued = await queueSavedLakeVisits(db,pack,actor);
+    setRoutes(await loadRoutes(db));
+    setSyncItems(await loadSyncItems(db));
+    setSyncNotice(queued ? `${queued} saved visit${queued===1?'':'s'} queued.` : 'No eligible saved visits to queue.');
+  }
   async function enableLakeSync(pack: Extract<StationPack,{schemaVersion:3}>) {
     if (!syncModule) return;
+    setSyncNotice('');
     await handleSync(async () => {
       const target = lakeWorkbook(pack)!;
       const r = googleResult(await syncModule.connectLake(target, ''));
       if (r.status !== 'connected' || !isActor(r.actor)) {
         setSyncError(sheetStatus[r.status] ?? authorizationDiagnostic(r.status) ?? 'Google could not verify edit access.'); return;
       }
-      await saveRoute(db,{provider:sheetsProvider,scope:lakeConsentScope(pack),season:lakeConsentSeason,target,actor:r.actor});
-      setRoutes(await loadRoutes(db));
+      await refreshQueuedLakeVisits(pack,r.actor);
     });
   }
   async function reconnectSync(item: SyncItem) {
@@ -722,16 +729,18 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
         secondary disabled={syncBusy} action={()=>void reconnectSync(x)} />)}
       {unresolved.some(x=>x.state==='conflict') && <Text style={s.warning}>A Sheet needs review. The app won’t overwrite existing data.</Text>}
       {!!syncError && <Text accessibilityLiveRegion="polite" style={s.warning}>{syncError}</Text>}
+      {!!syncNotice && <Text accessibilityLiveRegion="polite" style={s.meta}>{syncNotice}</Text>}
       <View style={s.card}>
         <Text accessibilityRole="header" style={s.lead}>Lake workbooks</Text>
-        <Text style={s.body}>Lake setup chooses the same Sheet for history and sync. Enable sync once per lake to send future finished visits. Use a private test Sheet and made-up readings only. Importing a setup does not upload anything.</Text>
+        <Text style={s.body}>Lake setup chooses the same Sheet for history and sync. Enabling sync queues eligible saved visits and sends newly finished visits. Use a private test Sheet and made-up readings only. Importing a setup does not upload anything.</Text>
         {lakes.map(p=><MenuRow key={stationPackKey(p)} title={p.lake.name}
           subtitle={lakeConsent(p,routes)?'Auto-sync on':'Auto-sync off'} selected={syncLake===stationPackKey(p)}
-          action={()=>{setSyncLake(stationPackKey(p));setSyncScope('');}} disabled={syncBusy} />)}
+          action={()=>{setSyncLake(stationPackKey(p));setSyncScope('');setSyncNotice('');}} disabled={syncBusy} />)}
         {selectedLake && (consent
-          ? <Button title="Turn off for future visits" secondary disabled={syncBusy} action={()=>void handleSync(async()=>{
-            await disableRoute(db,consent);setRoutes(await loadRoutes(db));
-          })} />
+          ? <><Button title="Queue saved visits" disabled={syncBusy} action={()=>{setSyncNotice('');void handleSync(()=>refreshQueuedLakeVisits(selectedLake));}} />
+          <Button title="Turn off for future visits" secondary disabled={syncBusy} action={()=>void handleSync(async()=>{
+            await disableRoute(db,consent);setRoutes(await loadRoutes(db));setSyncNotice('');
+          })} /></>
           : <Button title="Enable lake sync" disabled={syncBusy || !routeReady} action={()=>void enableLakeSync(selectedLake)} />)}
         {!lakes.length && <Text style={s.meta}>Import a lake setup to connect its workbook.</Text>}
       </View>
