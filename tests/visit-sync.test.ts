@@ -1,11 +1,15 @@
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { newVisit, bundledStation, finishVisit } from '../src/visits.ts';
-import { loadLocalVisits, persistVisit } from '../src/visit-storage.ts';
+import { loadLocalVisits, persistVisit, pinDelivery, queueSavedLakeVisits } from '../src/visit-storage.ts';
 import { loadRoutes, loadSyncItems, retryPinned, saveRoute, disableRoute, writeSyncState } from '../src/sync-storage.ts';
 import { googleDelivery, makeSyncRunner, prepareSubmission, scopeFor, sheetsProvider, type Destination, type VisitProvider } from '../src/visit-sync.ts';
+
+import { parseStationPack, stationPackKey } from '../src/station-pack.ts';
+import { destinationFor, lakeWorkbook } from '../src/lake-workbook.ts';
 
 const route: Destination = { provider:sheetsProvider, scope:scopeFor(bundledStation), season:'2026', revision:1,
   target:'test_fake_intake_assembly',actor:'a'.repeat(64) };
@@ -112,5 +116,72 @@ test('manual sync bypasses transient backoff, but only exact reauthorization unl
     await runner();assert.equal(n,3);
     assert.equal((await loadSyncItems(adapter))[0].state,'delivered');
     assert.equal(googleDelivery('sheet_conflict'),'conflict');
+  } finally { db.close(); }
+});
+
+function lakePack(workbook = 'test_backfill_sheet', revision = 1) {
+  const raw = JSON.parse(readFileSync(new URL('../fixtures/test-single-lake-setup.json',import.meta.url),'utf8'));
+  raw.demoSheet = workbook;
+  raw.revision = revision;
+  const candidate = parseStationPack(JSON.stringify(raw));
+  assert(candidate.ok && candidate.pack.schemaVersion === 3);
+  return candidate.pack;
+}
+const backfillPack = lakePack();
+const backfillStation = {...bundledStation,bundledDemo:false,lakeSetupKey:stationPackKey(backfillPack),
+  packId:backfillPack.packId,packRevision:backfillPack.revision};
+const past = (id: string) => ({...final,id,station:backfillStation});
+
+test('enabling queues the saved lake visits once and never reassigns a delivered or previously queued visit',async()=>{
+  const {db,adapter}=host();
+  try {
+    await loadLocalVisits(adapter);
+    const old = {...past('fictional-lake-older'),status:'complete' as const,
+      details:{...final.details,date:'2025-11-08'}};
+    const partial = past('fictional-lake-partial');
+    const pending = past('fictional-lake-already-pinned');
+    const otherRoute = {...route,scope:scopeFor(backfillStation),target:'never-change-this-target'};
+    await persistVisit(adapter,old);
+    await persistVisit(adapter,partial);
+    await persistVisit(adapter,pending,prepareSubmission(pending,otherRoute));
+    for (const v of [
+      {...past('fictional-lake-no-time'),dateTimeIncomplete:true,details:{...final.details,time:''}},
+      {...past('fictional-other-lake'),station:{...backfillStation,lakeSetupKey:'another-lake'}},
+      {...past('fictional-old-pack'),station:{...backfillStation,packRevision:backfillPack.revision-1}},
+      {...past('fictional-lake-draft'),status:'draft' as const,finished:undefined,reason:undefined},
+      past('fictional-demo-delivery'),
+    ]) await persistVisit(adapter,v);
+    await pinDelivery(adapter,'fictional-demo-delivery',{state:'pending',file:route.target,account:route.actor,payload:prepared.payload});
+    await assert.rejects(queueSavedLakeVisits(adapter,backfillPack),/not enabled/);
+    assert.equal(await queueSavedLakeVisits(adapter,backfillPack,route.actor),2);
+    const saved = await loadSyncItems(adapter);
+    assert.deepEqual(saved.map(r=>r.id),[pending.id,old.id,partial.id]);
+    assert.equal(saved[0].route.target,otherRoute.target);
+    assert.equal(saved[1].route.season,'2025');
+    assert.equal(saved[2].route.target,lakeWorkbook(backfillPack));
+    await writeSyncState(adapter,{...saved[2],state:'delivered'});
+    const newest = past('fictional-lake-after-preview');
+    await persistVisit(adapter,newest);
+    assert.equal(await queueSavedLakeVisits(adapter,backfillPack),1);
+    assert.equal(await queueSavedLakeVisits(adapter,backfillPack),0);
+    assert.equal((await loadSyncItems(adapter)).find(x=>x.id===partial.id)?.state,'delivered');
+    const changed=lakePack('replacement_workbook',2);
+    assert.equal(await queueSavedLakeVisits(adapter,changed,route.actor),0);
+    assert.equal((await loadSyncItems(adapter)).find(x=>x.id===newest.id)?.route.target,lakeWorkbook(backfillPack));
+    assert.equal(destinationFor(backfillStation,old.details.date,[changed],await loadRoutes(adapter)),undefined);
+  } finally { db.close(); }
+});
+
+test('a failed backfill leaves local visits untouched and rolls back consent and queue together',async()=>{
+  const {db,adapter}=host();
+  try {
+    await loadLocalVisits(adapter);
+    const before=past('fictional-backfill-rollback');
+    await persistVisit(adapter,before);
+    db.exec("CREATE TRIGGER backfill_failure BEFORE INSERT ON field_sync_outbox BEGIN SELECT RAISE(ABORT,'mock write failure'); END;");
+    await assert.rejects(queueSavedLakeVisits(adapter,backfillPack,route.actor),/mock write failure/);
+    assert.deepEqual((await loadLocalVisits(adapter)).history,[before]);
+    assert.deepEqual(await loadRoutes(adapter),[]);
+    assert.deepEqual(await loadSyncItems(adapter),[]);
   } finally { db.close(); }
 });

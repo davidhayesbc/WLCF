@@ -1,6 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { queueVisit, syncSchema } from './sync-storage.ts';
-import type { Submission } from './visit-sync.ts';
+import { loadRoutes, queueVisit, syncSchema, writeRoute } from './sync-storage.ts';
+import { destinationFor, lakeConsent, lakeConsentScope, lakeConsentSeason, lakeWorkbook } from './lake-workbook.ts';
+import { stationPackKey, type StationPack } from './station-pack.ts';
+import { isActor, prepareSubmission, sheetsProvider, type Submission } from './visit-sync.ts';
 import { fromLegacy, readVisit, type Visit } from './visits.ts';
 
 export type Delivery = { state: 'pending' | 'delivered'; file: string; account: string; payload: string };
@@ -49,6 +51,37 @@ export async function persistVisit(db: SQLiteDatabase, visit: Visit, submission?
       await queueVisit(tx,submission);
     }
   });
+}
+
+// With a newly verified editor, consent and backlog become durable together.
+// Without one, only an existing enabled consent for this exact workbook may be used.
+export async function queueSavedLakeVisits(db: SQLiteDatabase, pack: Extract<StationPack,{schemaVersion:3}>, verifiedActor?: string) {
+  let queued = 0;
+  await db.withExclusiveTransactionAsync(async tx => {
+    const target = lakeWorkbook(pack);
+    if (!target) throw new Error('No lake workbook');
+    if (verifiedActor !== undefined && !isActor(verifiedActor)) throw new Error('Invalid Google account');
+    const route = verifiedActor === undefined
+      ? lakeConsent(pack,await loadRoutes(tx))
+      : await writeRoute(tx,{provider:sheetsProvider,scope:lakeConsentScope(pack),season:lakeConsentSeason,target,actor:verifiedActor});
+    if (!route) throw new Error('Lake sync is not enabled for this workbook');
+    const rows = await tx.getAllAsync<{id:string;status:string;payload:string}>(`
+      SELECT v.id,v.status,v.payload FROM field_visits v
+      WHERE v.status IN ('complete','partial')
+        AND json_extract(v.payload,'$.station.lakeSetupKey') = ?
+        AND NOT EXISTS (SELECT 1 FROM field_sync_outbox o WHERE o.id=v.id)
+        AND NOT EXISTS (SELECT 1 FROM field_demo_delivery d WHERE d.id=v.id)
+      ORDER BY v.rowid`, stationPackKey(pack));
+    for (const row of rows) {
+      const visit = readVisit(row.payload);
+      if (visit.id !== row.id || visit.status !== row.status) throw new Error('Local visit mismatch');
+      const submission = prepareSubmission(visit,destinationFor(visit.station,visit.details.date,[pack],[route]));
+      if (!submission) continue;
+      await queueVisit(tx,submission);
+      queued++;
+    }
+  });
+  return queued;
 }
 
 export async function removeDraft(db: SQLiteDatabase, id: string): Promise<void> {

@@ -20,15 +20,19 @@ export async function loadSyncItems(db: SQLiteDatabase): Promise<SyncItem[]> {
   return rows.map(row => ({ ...row, route: JSON.parse(row.route) as Destination }));
 }
 
+export async function writeRoute(tx: Pick<SQLiteDatabase,'runAsync'|'getFirstAsync'>, route: Omit<Destination,'revision'>) {
+  const prev = await tx.getFirstAsync<{route:string}>('SELECT route FROM field_sync_routes WHERE scope=? AND season=?',
+    route.scope,route.season);
+  const revision = prev ? (JSON.parse(prev.route) as Destination).revision + 1 : 1;
+  const saved = {...route,revision};
+  await tx.runAsync(`INSERT INTO field_sync_routes VALUES (?,?,1,?)
+    ON CONFLICT(scope,season) DO UPDATE SET route=excluded.route,enabled=1`,
+    route.scope,route.season,JSON.stringify(saved));
+  return saved;
+}
+
 export async function saveRoute(db: SQLiteDatabase, route: Omit<Destination,'revision'>) {
-  await db.withExclusiveTransactionAsync(async tx => {
-    const prev = await tx.getFirstAsync<{route:string}>('SELECT route FROM field_sync_routes WHERE scope=? AND season=?',
-      route.scope,route.season);
-    const revision = prev ? (JSON.parse(prev.route) as Destination).revision + 1 : 1;
-    await tx.runAsync(`INSERT INTO field_sync_routes VALUES (?,?,1,?)
-      ON CONFLICT(scope,season) DO UPDATE SET route=excluded.route,enabled=1`,
-      route.scope,route.season,JSON.stringify({...route,revision}));
-  });
+  await db.withExclusiveTransactionAsync(async tx => { await writeRoute(tx,route); });
 }
 
 export async function disableRoute(db: SQLiteDatabase, route: Destination) {
