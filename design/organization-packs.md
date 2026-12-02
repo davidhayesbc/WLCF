@@ -4,7 +4,7 @@ One installable app can look familiar to different lake groups without a WLCF se
 
 ## JSON import in the demo preview
 
-**Settings & diagnostics → Lake data → Choose JSON file → Review lake data → Use this pack.** Download the file to Files first, or use **Import from URL** for a public direct HTTPS link (a public GitHub file page also works). URL import downloads once without signing in, following redirects, or retaining the URL. For a private workbook, keep its setup file private and import it from Files. Preview shows lake, organization, revision, stations, and the configured workbook. Import saves locally only; it does not sign in, open Google, check access, or send data.
+**Settings & diagnostics → Lake data → Add lake → File → Use this pack.** Download the file to Files first, or choose **Link** for a public direct HTTPS link (a public GitHub file page also works). URL import downloads once without signing in, following redirects, or retaining the URL. For a private workbook, keep its setup file private and import it from Files. Preview shows lake, organization, revision, stations, and the configured workbook. Import saves locally only; it does not sign in, open Google, check access, or send data.
 
 ## Schema version 3: one file per lake
 
@@ -22,7 +22,7 @@ Use the [fictional JSON example](../fixtures/test-single-lake-setup.json). Its w
 
 The app keeps each confirmed version-3 lake available offline. Importing another lake adds it; updating one does not replace the others. Reusing a revision with different content, or trying an older revision, is rejected. Drafts and saved visits retain the station and protocol they used. Version 1 and 2 files remain importable via the legacy path; they do not specify a workbook and existing visits are not automatically reclassified. The built-in Demo Lake remains available.
 
-The [WLCF-branded v2 example](fixtures/test-wlcf-organization-pack.json) embeds a resized PNG of the [Foundation logo](https://whistlerlakes.ca/wp-content/uploads/2024/07/screen-shot-2024-09-02-at-11.02.36-am.png?w=1018). The logo is real; the places and protocols in public fixtures are for testing. Never put the private demo workbook link, real pins, tokens, or visit records into public fixtures.
+For the Android pilot, follow [tester onboarding](android-tester-onboarding.md) and get the private Alpha Lake setup separately from the admin. The [WLCF-branded v2 example](fixtures/test-wlcf-organization-pack.json) embeds a resized PNG of the [Foundation logo](https://whistlerlakes.ca/wp-content/uploads/2024/07/screen-shot-2024-09-02-at-11.02.36-am.png?w=1018). The logo is real; the places and protocols in public fixtures are for testing. Never put the private demo workbook link, real pins, tokens, or visit records into public fixtures.
 
 ## What the workbook reference can do
 

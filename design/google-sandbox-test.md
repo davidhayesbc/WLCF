@@ -2,6 +2,8 @@
 
 This checkpoint tests Android Google OAuth and per-file consent in the offline preview. The app does not verify or store the account’s identity. It is not an app login requirement or a Sheets writer. No visits, cell contents, or GPS coordinates are sent. The private Sheet link can be pasted for a one-time check or saved on the test device via JSON. No real Sheet link is built into the APK or stored in the public repo.
 
+For a new Android tester, start with [Android tester onboarding](android-tester-onboarding.md). The sandbox below is a diagnostic, not the normal lake-workbook workflow.
+
 ## Configure Google Cloud
 
 - In the same Cloud project as the Android OAuth client, enable both the **Google Drive API** and **Google Picker API**. The Sheets API does not replace Drive for this check. See [Enable the APIs in the same project](google-cloud-project-setup.md#enable-the-apis-in-the-same-project) for the links and what each API does.
@@ -11,7 +13,7 @@ This checkpoint tests Android Google OAuth and per-file consent in the offline p
 ## Pixel acceptance
 
 1. Upgrade from the prior signed `fieldapp` APK. In airplane mode, start or resume a demo visit and confirm it can be edited without signing in.
-2. Reconnect to the internet. From home, tap **Test Google connection**, then **Verify Google authorization**. Choose the test account in Google’s UI. Expect **Google authorization verified** without a Sheet link or Picker. Cancel and check that it does not report success. This checks the Android OAuth registration and exact scope grant, not a Sheet’s permissions.
+2. Reconnect to the internet. From home, go to **Settings & diagnostics → Test Google connection**, then **Verify Google authorization**. Choose the test account in Google’s UI. Expect **Google authorization verified** without a Sheet link or Picker. Cancel and check that it does not report success. This checks the Android OAuth registration and exact scope grant, not a Sheet’s permissions.
 3. Optionally paste the sandbox Sheet link and tap **Check sandbox Sheet access**. In Google's UI, choose the test account and select the exact Sheet. Expect confirmation that the account can edit the selected native Sheet and that no data was written. Independently check that the workbook is unchanged.
 4. Repeat and cancel; verify the app reports cancellation rather than success. Try a viewer or an account without access, an invalid link, a non-native file and a different target. None should be confirmed. Switch back to the correct account and retry.
 5. Exit and reopen the app. A manually pasted link is not retained, unless you explicitly saved a demo config. No OAuth credentials are stored by the app. Local drafts should still be present. The Google account can remove its app grant at [Google Account connections](https://myaccount.google.com/connections).

@@ -2,6 +2,8 @@
 
 This is a one-time setup for the person administering the app, not for each volunteer. The offline app and Milestone 1 preview do not need a Google Cloud project or a Google login. The project will register the mobile app and enable the APIs for the optional Android demo Sheets connection. It is not a server to deploy, and creating it does not connect the app to a workbook.
 
+**Adding another Android tester?** Use the [tester onboarding checklist](android-tester-onboarding.md). It links directly to the existing project’s [Audience page](https://console.cloud.google.com/auth/audience?project=wlcf-field-app) and explains the separate workbook permission.
+
 ## Create a test project
 
 1. Open [New Project in Google Cloud Console](https://console.cloud.google.com/projectcreate). For the Whistler Lakes pilot, sign in with your Foundation-managed Google account, not a personal account.
@@ -29,7 +31,7 @@ If the app says **Google refused the access check** after you select the native 
 
 ## Prepare a sandbox workbook
 
-1. Create a blank native Google Sheet named **WLCF Sandbox**, separate from the existing monitoring workbooks. Leave general access **Restricted** and put only synthetic data in it.
+1. Use a dedicated, native **demo workbook**, separate from the live monitoring workbooks. Keep general access **Restricted**. For the lake write test, use a copy of the BCLSS Level 1+ form with blank numbered visit tabs and synthetic test readings. A blank **WLCF Sandbox** Sheet is enough for authorization diagnostics, but not for testing formatted lake uploads.
 2. Give the exact test Google account **Editor** access if it does not already own the Sheet. Being an OAuth test user does not grant workbook access, and being a workbook editor does not authorize the app. When supported by a test build, the user must still select and authorize that specific file.
 3. Keep the workbook link private. Do not touch live monitoring workbooks, the public temperature feed or the BCLSS submission path. See the [storage provider contract](storage-providers.md) for routing and delivery checks.
 
