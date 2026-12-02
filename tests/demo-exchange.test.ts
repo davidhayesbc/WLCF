@@ -125,3 +125,15 @@ test('intake history filters organization and lake and preserves partial, zero a
   ]);
   assert.equal(makeDemoPayload(visit),null);
 });
+
+test('filled field form keeps its visit ID, provenance, numeric zero and blank readings', () => {
+  const samples = parseSamples([{kind:'legacy',sampleId:27,visitId:'synthetic-visit-1234',source:'paper',status:'partial',
+    identity:[['YOUR DATA'],['Alpha Lake'],['Test dock'],[46357],[0.375]],
+    profile:[['Depth (m)','Temp. (°C)','D.O. (mg/L)'],[0,17,0],[1,'',''],[2,14,'']]}]);
+  assert.equal(samples.length,1);
+  assert.equal(samples[0].visit.id,'sample-form-synthetic-visit-1234');
+  assert.equal(samples[0].visit.source,'paper');
+  assert.equal(samples[0].visit.status,'partial');
+  assert.deepEqual(samples[0].visit.observations.map(o=>[o.depth,o.temperature,o.oxygen]),[['0','17','0'],['2','14','']]);
+  assert.equal(samplesForLake(samples,'Alpha Lake','demo-setup').length,1);
+});

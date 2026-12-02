@@ -105,10 +105,12 @@ export function parseSamples(input: unknown): RemoteProfile[] {
       if (!Array.isArray(hdr) || !/depth/i.test(String(hdr[0])) || !/temp/i.test(String(hdr[1])) || !/(d\.o|oxygen)/i.test(String(hdr[2]))) continue;
       const lake = clean(one(1), 120);
       if (!lake) continue;
-      const key = 'sample-legacy-' + sample.sampleId;
-      const obs = sampleObservations(sample.profile.slice(1,76));
+      const form = typeof sample.visitId === 'string' && idPattern.test(sample.visitId);
+      const key = form ? 'sample-form-' + sample.visitId : 'sample-legacy-' + sample.sampleId;
+      const obs = sampleObservations(sample.profile.slice(1,form ? 301 : 76));
       if (obs.length) profiles.push(nativeProfile(key, { ...bundledStation, id: key, lake, name: clean(one(2),120) || 'Station not listed', bundledDemo:false },
-        serialDate(one(3)), serialTime(one(4)), obs, 'field', 'complete'));
+        serialDate(one(3)), serialTime(one(4)), obs, form && sample.source==='paper' ? 'paper' : 'field',
+        form && sample.status==='partial' ? 'partial' : 'complete'));
     }
   }
   return Array.from(new Map(profiles.map(p => [p.key, p])).values());
@@ -118,7 +120,7 @@ export function parseSamples(input: unknown): RemoteProfile[] {
 export function samplesForLake(profiles: RemoteProfile[], name: string, setupKey: string, organization?: string): RemoteProfile[] {
   const compare = (text: string) => text.normalize('NFC').trim().toLowerCase();
   return profiles.filter(p => compare(p.visit.station.lake) === compare(name)
-    && (p.key.startsWith('sample-legacy-') || (p.key.startsWith('sample-intake-') && !!organization
+    && (p.key.startsWith('sample-legacy-') || p.key.startsWith('sample-form-') || (p.key.startsWith('sample-intake-') && !!organization
       && compare(p.visit.station.organization) === compare(organization))))
     .map(p => ({...p, visit: {...p.visit, station: {...p.visit.station, lake: name, lakeSetupKey: setupKey}}}));
 }

@@ -159,7 +159,7 @@ function GpsCheck({ back }: { back: () => void }) {
 }
 
 const googleSandbox = Platform.OS === 'android'
-  ? requireOptionalNativeModule<{ check(id: string): Promise<string>; checkAuthorization(): Promise<string>; connectDemo(id: string): Promise<string>; writeDemo(id: string, actor: string, visit: string, payload: string): Promise<string>; readDemo(id: string): Promise<string>; connectSync(id: string): Promise<string>; connectLake(id: string, actor: string): Promise<string>; readLake(id: string): Promise<string>; writeSync(id: string, actor: string, visit: string, payload: string): Promise<string>; isSyncOnline(): Promise<boolean> }>('WlcfGoogleSandbox')
+  ? requireOptionalNativeModule<{ check(id: string): Promise<string>; checkAuthorization(): Promise<string>; connectDemo(id: string): Promise<string>; writeDemo(id: string, actor: string, visit: string, payload: string): Promise<string>; readDemo(id: string): Promise<string>; connectSync(id: string): Promise<string>; connectLake(id: string, actor: string): Promise<string>; readLake(id: string): Promise<string>; writeSync(id: string, actor: string, visit: string, payload: string, fieldForm: boolean): Promise<string>; isSyncOnline(): Promise<boolean> }>('WlcfGoogleSandbox')
   : null;
 
 const googleResults: Record<string, string> = {
@@ -445,7 +445,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   const syncRunner = useMemo(() => {
     const providers = new Map<string, VisitProvider>();
     if (syncModule) providers.set(sheetsProvider,{send:async item=>googleDelivery(
-      await syncModule.writeSync(item.route.target,item.route.actor,item.id,item.payload))});
+      await syncModule.writeSync(item.route.target,item.route.actor,item.id,item.payload,item.route.scope!==scopeFor(bundledStation)))});
     return makeSyncRunner({
       list:()=>loadSyncItems(db), update:async row=>{
         await writeSyncState(db,row);
@@ -500,8 +500,16 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   async function refreshQueuedLakeVisits(pack: Extract<StationPack,{schemaVersion:3}>, actor?: string) {
     const queued = await queueSavedLakeVisits(db,pack,actor);
     setRoutes(await loadRoutes(db));
-    setSyncItems(await loadSyncItems(db));
-    setSyncNotice(queued ? `${queued} saved visit${queued===1?'':'s'} queued.` : 'No eligible saved visits to queue.');
+    const items = await loadSyncItems(db);
+    // The runner can finish a send while we reload the queue. Add new rows without
+    // replacing newer delivery states already shown on screen.
+    setSyncItems(prev => {
+      const known = new Set(prev.map(row => row.id));
+      return [...prev, ...items.filter(row => !known.has(row.id))];
+    });
+    // The status above Sync now follows the outbox. Only report a separate
+    // message for a backfill that did not add anything.
+    setSyncNotice(queued ? '' : 'No eligible saved visits to queue.');
   }
   async function enableLakeSync(pack: Extract<StationPack,{schemaVersion:3}>) {
     if (!syncModule) return;
@@ -712,6 +720,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
 
   if(screen==='sync') {
     const unresolved = syncItems.filter(x=>x.state!=='delivered');
+    const deliveredCount = syncItems.length - unresolved.length;
     const selected = stations.find(st=>st.bundledDemo && scopeFor(st)===syncScope);
     const lakes = setups.filter((p): p is Extract<StationPack,{schemaVersion:3}> => p.schemaVersion === 3);
     const selectedLake = lakes.find(p=>stationPackKey(p)===syncLake);
@@ -723,7 +732,8 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
       <Text accessibilityRole="header" style={s.title}>Visit sync</Text>
       <Text style={s.body}>Finished visits sync when WLCF is open and online. Drafts stay on this phone.</Text>
       <Text accessibilityLiveRegion="polite" style={s.status}>{unresolved.length
-        ? `${unresolved.length} not yet synced` : 'No visits waiting to sync'}</Text>
+        ? `${unresolved.length} not yet synced` : 'No visits waiting to sync'}{deliveredCount > 0
+        ? ` · ${deliveredCount} visit${deliveredCount === 1 ? '' : 's'} synced` : ''}</Text>
       <Button title={syncBusy?'Working…':'Sync now'} disabled={syncBusy} action={()=>void syncNow()} />
       {reconnects.map(x=><Button key={x.id} title={`Reconnect Google · ${history.find(v=>v.id===x.id)?.station.lake ?? 'saved visit'}`}
         secondary disabled={syncBusy} action={()=>void reconnectSync(x)} />)}
@@ -849,7 +859,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     const localRows=sortedHistory(history.filter(v=>visitLakeKey(v.station)===lake));
     const deliveredLocal = new Set(localRows.filter(v=>syncMap.get(v.id)?.state==='delivered' && syncMap.get(v.id)?.route.target===lakeWorkbook(lakeSetup)).map(v=>v.id));
     const remoteRows=sortedHistory((lakeSetup ? lakeSamples[lake] ?? [] : samples).map(a=>a.visit)
-      .filter(v=>visitLakeKey(v.station)===lake && !(v.id.startsWith('sample-intake-') && deliveredLocal.has(v.id.slice('sample-intake-'.length)))));
+      .filter(v=>visitLakeKey(v.station)===lake && !(/^(sample-intake-|sample-form-)/.test(v.id) && deliveredLocal.has(v.id.replace(/^(sample-intake-|sample-form-)/,'')))));
     return <Frame back={safeReturn}>
       <Text accessibilityRole="header" style={s.title}>Past visits</Text><Text style={s.lead}>{lakeName}</Text>
       {lakeSetup && googleSandbox && <><Button title={sampleBusy?'Loading visits…':'Load visits from this lake’s Sheet'} secondary disabled={sampleBusy} action={()=>void getSamples(lakeSetup)} />

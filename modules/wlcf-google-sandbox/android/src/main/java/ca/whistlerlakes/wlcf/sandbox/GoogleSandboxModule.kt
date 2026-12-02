@@ -35,7 +35,8 @@ class GoogleSandboxModule : Module() {
   private data class MemoryGrant(val token: String, val expires: Long)
   private val grants = mutableMapOf<String, MemoryGrant>()
   private fun lakeAction(check: Check) = check.mode == "lake-connect" || check.mode == "lake-history"
-  private fun reusable(check: Check) = check.mode == "sync" || lakeAction(check)
+  private fun syncAction(check: Check) = check.mode == "sync" || check.mode == "form-sync"
+  private fun reusable(check: Check) = syncAction(check) || lakeAction(check)
   private val needsFile = setOf("authorization", "sheet_access", "not_found", "account_changed")
   private fun requirePicker(check: Check) {
     if (pending !== check) return
@@ -74,8 +75,8 @@ class GoogleSandboxModule : Module() {
     AsyncFunction("readLake") { id: String, promise: Promise ->
       requestCheck(id, promise, "lake-history")
     }
-    AsyncFunction("writeSync") { id: String, actor: String, visit: String, payload: String, promise: Promise ->
-      requestCheck(id, promise, "sync", actor, visit, payload)
+    AsyncFunction("writeSync") { id: String, actor: String, visit: String, payload: String, fieldForm: Boolean, promise: Promise ->
+      requestCheck(id, promise, if (fieldForm) "form-sync" else "sync", actor, visit, payload)
     }
     AsyncFunction("isSyncOnline") {
       val manager = appContext.reactContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -174,7 +175,7 @@ class GoogleSandboxModule : Module() {
           val code = (it as? ApiException)?.statusCode
           val needsAccount = code in setOf(CommonStatusCodes.SIGN_IN_REQUIRED, CommonStatusCodes.RESOLUTION_REQUIRED)
           if (lakeAction(check) && !check.picker && needsAccount) requirePicker(check)
-          else finish(check, if (check.mode != "sync") authFailure("request", it)
+          else finish(check, if (!syncAction(check)) authFailure("request", it)
             else if (needsAccount) "reconnect" else "sheet_unavailable")
         }
     } catch (e: Exception) {
@@ -213,6 +214,7 @@ class GoogleSandboxModule : Module() {
       val result = when (check.mode) {
         "connect", "sync-connect", "lake-connect" -> api.connect(check.actor)
         "write" -> api.submit(check.actor, check.visit, check.payload)
+        "form-sync" -> api.submitFieldForm(check.actor, check.visit, check.payload)
         "sync" -> api.submitVisit(check.actor, check.visit, check.payload)
         "history" -> api.history()
         "lake-history" -> api.history(includeIntake = true)
@@ -223,7 +225,7 @@ class GoogleSandboxModule : Module() {
           val connected = (check.mode == "sync-connect" || check.mode == "lake-connect")
             && result.startsWith("{")
           val historyLoaded = check.mode == "lake-history" && result.startsWith("{")
-          if (connected || historyLoaded || check.mode == "sync" && result == "delivered") {
+          if (connected || historyLoaded || syncAction(check) && result == "delivered") {
             if (grants[id]?.token != token) grants[id] = MemoryGrant(token, SystemClock.elapsedRealtime() + 2700000L)
           } else if (reusable(check) && (result in needsFile
             || check.mode == "lake-connect" && result == "not_editor")) {

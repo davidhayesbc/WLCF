@@ -97,19 +97,19 @@ internal class DemoSheetApi(
     if (rows.length() > 500) throw ApiError("sheet_size")
     return (0 until rows.length()).mapNotNull { i ->
       val p = rows.optJSONObject(i)?.optJSONObject("properties") ?: return@mapNotNull null
-      if (p.optString("sheetType", "GRID") != "GRID") null else {
-        val grid = p.optJSONObject("gridProperties")
+      run {
+        val grid = if (p.optString("sheetType", "GRID") == "GRID") p.optJSONObject("gridProperties") else null
         Sheet(p.getInt("sheetId"), p.getString("title"), p.optBoolean("hidden"),
           grid?.optInt("rowCount") ?: 0, grid?.optInt("columnCount") ?: 0)
       }
     }
   }
-  private fun values(ranges: List<Pair<String, String>>): List<JSONArray> {
+  private fun values(ranges: List<Pair<String, String>>, formulas: Boolean = false): List<JSONArray> {
     if (ranges.isEmpty()) return emptyList()
     val q = ranges.joinToString("&") { (title, range) ->
       "ranges=" + enc("'" + title.replace("'", "''") + "'!" + range)
     }
-    val obj = responseData(request("$sheets/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&$q"))
+    val obj = responseData(request("$sheets/values:batchGet?valueRenderOption=${if (formulas) "FORMULA" else "UNFORMATTED_VALUE"}&dateTimeRenderOption=SERIAL_NUMBER&$q"))
     if (obj.optString("spreadsheetId") != file) throw ApiError("wrong_file")
     val results = obj.optJSONArray("valueRanges") ?: throw ApiError("sheet_unavailable")
     if (results.length() != ranges.size) throw ApiError("sheet_unavailable")
@@ -264,12 +264,249 @@ internal class DemoSheetApi(
     return if (matches) "delivered" else "sheet_conflict"
   }
 
+  private data class FormDelivery(val visit: String, val sheet: Int, val checksum: String, val source: String, val status: String)
+  private val formKey = "wlcf.field-form.v1"
+  private val formLock = "wlcf.field-form.slot.v1"
+  private val formTitle = Regex("VISI?T\\s+[0-9]+", RegexOption.IGNORE_CASE)
+  private val printedDepths = (0..20).toList() + listOf(25,30,35,40,45,50)
+  private fun stableKey(seed: String): Int {
+    val bytes = digest(seed)
+    return (java.nio.ByteBuffer.wrap(bytes).int and 0x7fffffff).coerceAtLeast(1)
+  }
+  private fun visitMarkers(): List<FormDelivery> {
+    val result = responseData(request("$sheets?fields=spreadsheetId,developerMetadata(metadataKey,metadataValue)"))
+    if (result.optString("spreadsheetId") != file) throw ApiError("wrong_file")
+    val entries = result.optJSONArray("developerMetadata") ?: JSONArray()
+    return (0 until entries.length()).mapNotNull { i ->
+      val entry = entries.optJSONObject(i) ?: return@mapNotNull null
+      if (entry.optString("metadataKey") != formKey) return@mapNotNull null
+      val p = entry.optString("metadataValue").split(':')
+      if (p.size != 5 || !validId.matches(p[0]) || !profileToken.matches(p[2]) ||
+          p[3] !in setOf("field","paper") || p[4] !in setOf("complete","partial")) return@mapNotNull null
+      FormDelivery(p[0],p[1].toIntOrNull() ?: return@mapNotNull null,p[2],p[3],p[4])
+    }
+  }
+  private fun metadataWrite(key: String, seed: String, value: String): JSONObject =
+    JSONObject().put("createDeveloperMetadata",JSONObject().put("developerMetadata",JSONObject()
+      .put("metadataId",stableKey("$key:$seed")).put("metadataKey",key).put("metadataValue",value)
+      .put("location",JSONObject().put("spreadsheet",true)).put("visibility","DOCUMENT")))
+
+  private fun plain(v: Any?): JSONObject = JSONObject().apply {
+    if (v is Number) put("userEnteredValue",JSONObject().put("numberValue",v))
+    if (v is String && v.isNotEmpty()) put("userEnteredValue",JSONObject().put("stringValue",v))
+  }
+  private fun writeCells(tab: Int, row: Int, col: Int, values: List<List<Any?>>): JSONObject =
+    JSONObject().put("updateCells",JSONObject()
+      .put("start",JSONObject().put("sheetId",tab).put("rowIndex",row-1).put("columnIndex",col-1))
+      .put("fields","userEnteredValue").put("rows",JSONArray().apply {
+        values.forEach { cells -> put(JSONObject().put("values",JSONArray().apply { cells.forEach { put(plain(it)) } })) }
+      }))
+  private data class FormData(val heading: String, val fields: List<List<Any?>>, val comment: String, val profile: List<List<Any?>>)
+  private fun formData(payload: String): FormData {
+    val data = JSONObject(payload)
+    val day = data.getString("date").split('-').map(String::toInt)
+    val clock = data.getString("time").split(':').map(String::toInt)
+    require(clock[0] in 0..23)
+    val start = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply {
+      isLenient = false
+      clear()
+      set(day[0], day[1]-1,day[2])
+    }
+    val month = listOf("January","February","March","April","May","June","July","August","September","October","November","December")
+    val serial = start.timeInMillis / 86400000L + 25569
+    val fraction = (clock[0]*3600 + clock[1]*60 + (clock.getOrNull(2) ?: 0))/86400.0
+    val pairs = data.getJSONArray("fields")
+    val raw = (0 until pairs.length()).associate { i ->
+      val pair = pairs.getJSONArray(i)
+      pair.getString(0) to pair.getString(1).trim()
+    }
+    fun get(label: String) = raw[label].orEmpty()
+    fun numeric(label: String): Any = get(label).let { if (number.matches(it)) it.replace(',','.').toDouble() else it }
+    val observations = data.getJSONArray("observations")
+    val rows = (0 until observations.length()).map { i ->
+      val o = observations.getJSONArray(i)
+      fun reading(j: Int) = o.getString(j).replace(',','.').toDoubleOrNull()
+      listOf(reading(0),reading(1),reading(2))
+    }
+    // Use printed rows when the actual depths match. Fractional or repeat readings are
+    // recorded as individual rows instead of rounded or silently collapsed.
+    val byDepth = rows.associateBy { it[0] }
+    val usePrinted = byDepth.size == rows.size && rows.all { row -> printedDepths.any { it.toDouble() == row[0] } }
+    val profile = if (usePrinted) printedDepths.map { d -> byDepth[d.toDouble()] ?: listOf(d,null,null) }
+      else rows + List((printedDepths.size-rows.size).coerceAtLeast(0)) { listOf(null,null,null) }
+    val post = numeric("YSI post-calibration value (%)")
+    val anchored = when (get("Anchored?").lowercase(java.util.Locale.ROOT)) {
+      "yes" -> "Y"
+      "no" -> "N"
+      else -> get("Anchored?")
+    }
+    val cloud = get("Cloud cover (0–10 tenths)")
+    val comments = listOf(
+      get("Conditions notes"),
+      data.getString("reason").takeIf { it.isNotBlank() }?.let { "Partial visit: $it" }.orEmpty(),
+      get("Air temperature instrument").takeIf { it.isNotBlank() }?.let { "Air temperature instrument: $it" }.orEmpty(),
+      get("Barometer unit").takeIf { it.isNotBlank() }?.let { "Barometer unit: $it" }.orEmpty(),
+      get("Secchi disappearing depth (m)").takeIf { it.isNotBlank() }?.let { "Secchi disappearing: $it m" }.orEmpty(),
+      get("Secchi reappearing depth (m)").takeIf { it.isNotBlank() }?.let { "Secchi reappearing: $it m" }.orEmpty(),
+      data.getString("source").takeIf { it == "paper" }?.let { "Transcribed from paper." }.orEmpty(),
+      (0 until observations.length()).mapNotNull { i ->
+        val o = observations.getJSONArray(i)
+        when (o.getString(3)) {
+          "not-reached" -> "${o.getString(0)} m: not reached"
+          "not-measured" -> "${o.getString(0)} m: not measured"
+          else -> null
+        }
+      }.joinToString("; ")
+    ).filter(String::isNotBlank)
+    val station = data.getJSONArray("station")
+    val values = listOf(get("Lake name").ifBlank { station.getString(1) },
+      get("Sampling site description").ifBlank { station.getString(2) },serial,fraction,get("Volunteer initials"),
+      numeric("Estimated total volunteer time (hours)"),null,
+      if (number.matches(cloud)) "$cloud/10" else cloud,get("Wind direction"),
+      get("Wind speed").let { if (it.equals("Medium",true)) "Med" else it },
+      get("Surface water condition"),numeric("Air temperature (°C)"),anchored,numeric("Lake depth at site (m)"),
+      numeric(if (get("Reported Secchi average (m)").isNotBlank()) "Reported Secchi average (m)" else "Calculated Secchi average (m)"),
+      if (post is Number) post.toDouble()/100.0 else post,numeric("YSI barometer reading"))
+    return FormData("${month[day[1]-1]} ${day[2]}",values.map(::listOf),
+      (listOf("Observations/Comments:") + comments).joinToString("\n"),profile)
+  }
+
+  private fun layout(tab: Sheet): List<JSONArray> = values(listOf(tab.title to "B5:K25",tab.title to "B26:K52"), formulas = true)
+  private fun cell(grid: JSONArray, r: Int, c: Int): Any? = grid.optJSONArray(r)?.opt(c)?.takeUnless { it == JSONObject.NULL || it == "" }
+  private fun recognizedForm(grid: JSONArray): Boolean {
+    val labels = mapOf(0 to "your data",1 to "lake name",2 to "sampling site location",3 to "date",4 to "time",
+      5 to "volunteer initials",6 to "estimate total",7 to "current conditions",9 to "wind direction",
+      10 to "wind speed",11 to "surface water condition",12 to "air temperature",13 to "anchored",
+      14 to "lake depth",15 to "secchi depth",16 to "ysi calibration",17 to "ysi calibration",
+      18 to "observations/comments",19 to "lake profile data",20 to "depth")
+    return labels.all { (r,label) ->
+      (cell(grid,r,if(r==0) 8 else 0) as? String)?.trim()?.startsWith(label,true)==true
+    } && cell(grid,8,0)?.toString()?.contains("cloud cover",true)==true && cell(grid,20,1)?.toString()?.contains("temp",true)==true &&
+      cell(grid,20,2)?.toString()?.let { it.contains("d.o",true) || it.contains("oxygen",true) }==true
+  }
+  private fun footerAtExpectedRow(tab: Sheet): Boolean =
+    cell(values(listOf(tab.title to "B53"),formulas=true).first(),0,0)?.toString()?.contains("Thank",true)==true
+  private fun blankForm(grids: List<JSONArray>): Boolean {
+    val (meta,profile) = grids
+    return (1..17).filter { it!=7 }.all { cell(meta,it,8)==null && cell(meta,it,9)==null } &&
+      (cell(meta,18,0) as? String)?.trim()=="Observations/Comments:" &&
+      (1..9).all { cell(meta,18,it)==null } &&
+      printedDepths.indices.all { i ->
+        val depth = cell(profile,i,0)
+        (depth==null || depth is Number && depth.toDouble()==printedDepths[i].toDouble()) &&
+          (1..9).all { cell(profile,i,it)==null }
+      }
+  }
+  private fun verifyForm(tab: Sheet, form: FormData): String {
+    val actual = values(listOf(tab.title to "J6:J22",tab.title to "B23",tab.title to "B26:D${25+form.profile.size}"),
+      formulas = true)
+    fun equal(found: Any?, expected: Any?): Boolean = when {
+      expected is Number -> found is Number && kotlin.math.abs(found.toDouble()-expected.toDouble()) < 1e-8
+      expected==null || expected=="" -> found==null
+      else -> found==expected
+    }
+    return if (form.fields.indices.filter { it!=6 }.all { equal(cell(actual[0],it,0),form.fields[it][0]) } &&
+      equal(cell(actual[1],0,0),form.comment) && form.profile.indices.all { i ->
+        (0..2).all { j -> equal(cell(actual[2],i,j),form.profile[i][j]) }
+      }) "delivered" else "sheet_conflict"
+  }
+
+  /**
+   * Claim a blank BCLSS VISIT slot and write only its form cells. Explicit metadata IDs lock
+   * the slot and visit in the same batch, so competing app clients cannot overwrite it.
+   */
+  fun submitFieldForm(expectedActor: String, id: String, payload: String): String = protect {
+    if (!validActor(expectedActor) || !validId.matches(id)) return@protect "invalid"
+    val old = runCatching { fieldRows(payload,id) }.getOrNull() ?: return@protect "invalid"
+    val form = runCatching { formData(payload) }.getOrNull() ?: return@protect "invalid"
+    verifyFile(true)
+    if (actor()!=expectedActor) return@protect "account_changed"
+    val all = metadata()
+    val oldTitle = INTAKE+id
+    all.find { it.title==oldTitle }?.let {
+      return@protect verifyExisting(it,old,4,old.indexOfFirst { row -> row.size==4 && row[0]=="Depth (m)" }+1)
+    }
+    val checksum = hash(payload)
+    val markers = visitMarkers()
+    fun confirm(matches: List<FormDelivery>, tabs: List<Sheet>): String? {
+      val m = matches.filter { it.visit==id }
+      if (m.isEmpty()) return null
+      val known = m.singleOrNull() ?: return "sheet_conflict"
+      val tab = tabs.find { it.id==known.sheet } ?: return "sheet_conflict"
+      return if (known.checksum==checksum) verifyForm(tab,form) else "sheet_conflict"
+    }
+    confirm(markers,all)?.let { return@protect it }
+    val visible = all.filter { !it.hidden && it.rows>=54 && it.columns>=11 }
+    val excluded = markers.map { it.sheet }.toSet()
+    val slots = visible.filter { formTitle.matches(it.title.trim()) && it.id !in excluded }
+      .sortedBy { it.title.trim().substringAfterLast(' ').toIntOrNull() ?: Int.MAX_VALUE }
+    var source: Sheet? = null
+    var slot: Sheet? = null
+    for (candidate in slots) {
+      val cells = layout(candidate)
+      if (!recognizedForm(cells[0])) continue
+      if (!footerAtExpectedRow(candidate)) continue
+      if (source==null) source=candidate
+      if (blankForm(cells)) { slot=candidate; break }
+    }
+    // If the template slots are consumed, copy one recognized form and replace its user-data
+    // areas in the same batch. Never alter the source. Avoid copying a profile extended by us.
+    if (slot==null && source==null) {
+      source = visible.asReversed().filterNot { it.title.startsWith(PREFIX) || it.title.startsWith(INTAKE) }
+        .firstOrNull { it.id !in excluded && recognizedForm(layout(it)[0]) && footerAtExpectedRow(it) }
+      if (source==null) source = visible.firstOrNull {
+        it.id in excluded && recognizedForm(layout(it)[0]) && footerAtExpectedRow(it)
+      }
+    }
+    source ?: return@protect "sheet_conflict"
+    val titles = all.map { it.title.lowercase(java.util.Locale.ROOT) }.toSet()
+    var title = form.heading
+    var n = 2
+    while (title.lowercase(java.util.Locale.ROOT) in titles) title = "${form.heading} (${n++})"
+    val tabId = slot?.id ?: stableKey("wlcf.form.tab:$id")
+    val batch = JSONArray()
+    if (slot==null) {
+      if (all.any { it.id==tabId }) return@protect "sheet_conflict"
+      batch.put(JSONObject().put("duplicateSheet",JSONObject().put("sourceSheetId",source.id)
+        .put("insertSheetIndex",all.size).put("newSheetId",tabId).put("newSheetName",title)))
+      // Clear copied optional measurements in C:K (not the instructions, examples or formatting).
+      batch.put(writeCells(tabId,26,3,List(printedDepths.size) { List(9) { null } }))
+      batch.put(JSONObject().put("repeatCell",JSONObject().put("range",JSONObject().put("sheetId",tabId))
+        .put("cell",JSONObject()).put("fields","note")))
+    } else {
+      batch.put(JSONObject().put("updateSheetProperties",JSONObject()
+        .put("properties",JSONObject().put("sheetId",tabId).put("title",title)).put("fields","title")))
+    }
+    val extra = form.profile.size-printedDepths.size
+    if (extra>0) batch.put(JSONObject().put("insertDimension",JSONObject()
+      .put("range",JSONObject().put("sheetId",tabId).put("dimension","ROWS").put("startIndex",52).put("endIndex",52+extra))
+      .put("inheritFromBefore",true)))
+    batch.put(writeCells(tabId,6,10,form.fields.take(6)))
+    batch.put(writeCells(tabId,13,10,form.fields.drop(7)))
+    batch.put(writeCells(tabId,23,2,listOf(listOf(form.comment))))
+    batch.put(writeCells(tabId,26,2,form.profile))
+    val data = JSONObject(payload)
+    batch.put(metadataWrite(formLock,tabId.toString(),tabId.toString()))
+    batch.put(metadataWrite(formKey,id,listOf(id,tabId,checksum,data.getString("source"),data.getString("status")).joinToString(":")))
+    val response = request("$sheets:batchUpdate",JSONObject().put("requests",batch))
+    if (response.code in setOf(200,400,409)) {
+      val current = metadata()
+      val delivered = confirm(visitMarkers(),current)
+      // A conflicting slot/title from another app can be retried against fresh metadata.
+      return@protect delivered ?: if (response.code != 200 && current.map { it.id to it.title } != all.map { it.id to it.title })
+        "sheet_unavailable" else "sheet_conflict"
+    }
+    responseData(response)
+    "sheet_unavailable"
+  }
+
   fun history(includeIntake: Boolean = false): String = protect {
     verifyFile(false)
     val tabs = metadata().filter { !it.hidden }
     val intakeTabs = if (includeIntake) tabs.filter { it.title.startsWith(INTAKE) && it.rows >= 2 && it.columns >= 4 }.takeLast(12).reversed() else emptyList()
     val appTabs = if (includeIntake) emptyList() else tabs.filter { it.title.startsWith(PREFIX) && it.rows >= 1 && it.columns >= 1 }.takeLast(20).reversed()
-    val legacyTabs = tabs.filter { !it.title.startsWith(PREFIX) && !it.title.startsWith(INTAKE) && it.rows >= 26 && it.columns >= 10 }
+    val formTabs = if (includeIntake) visitMarkers().associateBy { it.sheet } else emptyMap()
+    val legacyTabs = tabs.filter { !formTitle.matches(it.title.trim()) && !it.title.startsWith(PREFIX) && !it.title.startsWith(INTAKE) && it.rows >= 26 && it.columns >= 10 }
       .takeLast(20).reversed()
     // The small measurement slice deliberately excludes the example column, initials, notes and exact GPS.
     val samples = JSONArray()
@@ -299,7 +536,7 @@ internal class DemoSheetApi(
     }
     for (batch in legacyTabs.chunked(5)) {
       if (samples.length() >= 32) break
-      val cells = values(batch.flatMap { listOf(it.title to "J5:J9", it.title to "B25:D${minOf(it.rows,100)}") })
+      val cells = values(batch.flatMap { listOf(it.title to "J5:J9", it.title to "B25:D${minOf(it.rows,if (it.id in formTabs) 325 else 100)}") })
       for ((i, tab) in batch.withIndex()) {
         val identity = cells[i*2]
         val profile = cells[i*2+1]
@@ -308,7 +545,8 @@ internal class DemoSheetApi(
         if (!header.optString(0).contains("depth", true) || !header.optString(1).contains("temp", true)
           || !(header.optString(2).contains("d.o", true) || header.optString(2).contains("oxygen", true))) continue
         val sample = JSONObject().put("kind", "legacy").put("sampleId", tab.id).put("identity", identity).put("profile", profile)
-        if (sample.toString().length <= 14000 && samples.length() < 32) samples.put(sample)
+        formTabs[tab.id]?.let { sample.put("visitId",it.visit).put("source",it.source).put("status",it.status) }
+        if (sample.toString().length <= 18000 && samples.length() < 32) samples.put(sample)
       }
     }
     JSONObject().put("status", "loaded").put("samples", samples)
