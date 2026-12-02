@@ -4,7 +4,7 @@ One installable app can look familiar to different lake groups without a WLCF se
 
 ## JSON import in the demo preview
 
-**Settings & diagnostics → Lake data → Choose JSON file → Review lake data → Use this pack.** Download the file to Files first, or use **Import from URL** for a public direct HTTPS link (a public GitHub file page also works). URL import downloads once without signing in, following redirects, or retaining the URL. For a private workbook, keep its setup file private and import it from Files. Preview shows lake, organization, revision, stations, and whether a demo Sheet is included. Import saves locally only; it does not sign in, open Google, check access, or send data.
+**Settings & diagnostics → Lake data → Choose JSON file → Review lake data → Use this pack.** Download the file to Files first, or use **Import from URL** for a public direct HTTPS link (a public GitHub file page also works). URL import downloads once without signing in, following redirects, or retaining the URL. For a private workbook, keep its setup file private and import it from Files. Preview shows lake, organization, revision, stations, and the configured workbook. Import saves locally only; it does not sign in, open Google, check access, or send data.
 
 ## Schema version 3: one file per lake
 
@@ -17,7 +17,7 @@ Use the [fictional JSON example](../fixtures/test-single-lake-setup.json). Its w
 | `organization` | Stable lowercase `id` and text `displayName`. Use the same ID across that organization's lake files. |
 | `lake` | Stable lowercase `id` and display `name`. The pair `organization.id` and `lake.id` identifies a lake on this phone. Use the name recorded in the workbook’s sample visits. |
 | `stations` | One or more stations for this lake. The station objects use the [previous station fields](fixtures/test-wlcf-organization-pack.json) **without** their own `lake` field. Test-only IDs and simulator-only pins are still required. Station and protocol revisions must be bumped when their respective definitions change. |
-| `demoSheet` | A native Google Sheet's spreadsheet ID or standard `https://docs.google.com/spreadsheets/d/{id}/edit` link. Not a Drive folder, CSV URL, credential or authorization grant. URL tab/query fragments are discarded. Verify the file type and access in Google. |
+| `demoSheet` | A native Google Sheet's spreadsheet ID or standard `https://docs.google.com/spreadsheets/d/{id}/edit` link. The one workbook for both history and intake; the historical name is retained for existing JSON files. Not a Drive folder, CSV URL, credential or authorization grant. URL tab/query fragments are discarded. Verify the file type and access in Google. |
 | `branding`, `fieldOptions` | Optional organization branding and dropdown labels. Branding is a hex accent and/or inline PNG logo/icon; no URLs or executable content. Maximum image size: 32 KiB, 256 × 256 px. Invalid optional image data uses a text/default fallback. |
 
 The app keeps each confirmed version-3 lake available offline. Importing another lake adds it; updating one does not replace the others. Reusing a revision with different content, or trying an older revision, is rejected. Drafts and saved visits retain the station and protocol they used. Version 1 and 2 files remain importable via the legacy path; they do not specify a workbook and existing visits are not automatically reclassified. The built-in Demo Lake remains available.
@@ -26,9 +26,9 @@ The [WLCF-branded v2 example](fixtures/test-wlcf-organization-pack.json) embeds 
 
 ## What the workbook reference can do
 
-On Android, open **Past visits → [lake] → Load samples from this lake’s Sheet**, then select the exact configured workbook in Google's picker. Only matching lake samples are shown; nothing is written. **Settings & diagnostics → Diagnostics → Test Google connection** can check each installed lake's workbook separately. Neither action uses another lake's workbook or falls back to the standalone demo setting.
+On Android, **Past visits → [lake] → Load visits from this lake’s Sheet** reads matching legacy profiles and app intake profiles from the configured workbook. **Settings → Visit sync → [lake] → Enable lake sync** enables future completed visits from this lake to write to that same file, with no second URL or per-season setup. Use only synthetic data and a private test workbook in this preview. Neither importing nor reading a setup enables writes. Google must grant access to the file; Editor access is needed to upload, but not to read.
 
-New visits at imported stations still save locally. Explicit synthetic sends from the built-in Demo Lake use its separate standalone demo setting. Lake JSON cannot change that setting, grant Google permissions, queue a send, or reroute any saved delivery. See the [storage-provider contract](storage-providers.md) for future production routing.
+The app tries the existing Google grant first. An explicit user action opens Google only when the file or account needs permission. Automatic sync never opens a chooser. Updating the JSON to a different workbook requires enablement for the new file; previously queued visits remain pinned to their original workbook/account. A draft from an older setup revision finishes locally, not into a potentially changed destination. The built-in Demo Dock’s standalone tools are unchanged. See [storage providers](storage-providers.md) and [the phone test](visit-sync-phone-test.md).
 
 ### Organization-specific field choices
 

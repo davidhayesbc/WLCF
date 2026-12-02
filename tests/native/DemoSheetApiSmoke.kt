@@ -78,6 +78,7 @@ private fun checkTransport(intake: Boolean) {
   val pin=JSONObject(api.connect()).getString("actor")
   check(pin.matches(Regex("[a-f0-9]{64}")) && pin != actor)
   actor="second-editor"
+  check(api.connect(pin)=="account_changed")
   check(submit(pin)=="account_changed")
   check(posts==0)
   actor="test-mock-permission-id"
@@ -86,6 +87,20 @@ private fun checkTransport(intake: Boolean) {
   check(submit(pin)=="delivered")
   check(submit(pin)=="delivered")
   check(posts==1)
+  val history = JSONObject(api.history(includeIntake = intake)).getJSONArray("samples")
+  check(history.length() == 1)
+  if (intake) {
+    val profile=JSONObject(history.getJSONObject(0).getString("payload"))
+    check(history.getJSONObject(0).getString("kind")=="intake")
+    check(!profile.has("fields") && !profile.has("reason"))
+    check(profile.getJSONArray("observations").getJSONArray(0).getString(2)=="0")
+    check(profile.getJSONArray("observations").getJSONArray(1).getString(3)=="not-reached")
+    check(JSONObject(api.history()).getJSONArray("samples").length()==0)
+    cells!!.getJSONArray(1).put(3,"bad-digest")
+    check(JSONObject(api.history(includeIntake = true)).getJSONArray("samples").length()==0)
+    cells!!.getJSONArray(1).put(3,java.security.MessageDigest.getInstance("SHA-256")
+      .digest(payload.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) })
+  }
   forceConflict=true
   check(submit(pin)=="sheet_conflict")
   check(posts==1)

@@ -1,8 +1,8 @@
 # WLCF agent guidance
 
-Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [current SVG mockups and walkthrough](design/mockups/README.md). For the visit-flow preview, the [visit navigation and depth profile design](design/visit-navigation.md) takes precedence over older screen order. Keep [Google diagnostics](design/google-sandbox-test.md) separate from [Android demo Sheet send and sample history](design/demo-exchange-contract.md), and both separate from production. Demo send is explicit and only eligible for made-up visits from the built-in Demo Lake. Version-3 test setups can nominate one Sheet per lake for read-only history and access diagnostics with no impact on send. This preview needs the [phone acceptance checks](design/demo-sheet-phone-test.md); the prior Pixel test verified authorization and file-level edit access only. Acceptance criteria are not evidence of verification.
+Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone plan](README.md#build-and-field-test-plan) and [current SVG mockups and walkthrough](design/mockups/README.md). For the visit-flow preview, the [visit navigation and depth profile design](design/visit-navigation.md) takes precedence over older screen order. Keep [Google diagnostics](design/google-sandbox-test.md) separate from [Android demo Sheet send and sample history](design/demo-exchange-contract.md), and both separate from production. Demo send is explicit and only eligible for made-up visits from the built-in Demo Lake. Version-3 test setups identify one workbook per lake for history, access diagnostics and opted-in intake. Importing does not enable uploads. This preview needs the [phone acceptance checks](design/demo-sheet-phone-test.md); the prior Pixel test verified authorization and file-level edit access only. Acceptance criteria are not evidence of verification.
 
-**No custom backend server or login gate for capture.** Follow the [provider contract](design/storage-providers.md) and [per-lake setup contract](design/organization-packs.md). Google Sheets is the first transport; drafts stay local. The opt-in Android intake pilot queues newly finished visits only after explicit per-station/year setup. See [visit sync acceptance](design/visit-sync-phone-test.md); no live destination is enabled by default. The older SVG handoff and sign-in lanes are historical.
+**No custom backend server or login gate for capture.** Follow the [provider contract](design/storage-providers.md) and [per-lake setup contract](design/organization-packs.md). Google Sheets is the first transport; drafts stay local. The opt-in Android intake pilot queues newly finished visits only after explicit lake opt-in for the JSON workbook; legacy standalone Demo Dock setup is separate. See [visit sync acceptance](design/visit-sync-phone-test.md); no live destination is enabled by default. The older SVG handoff and sign-in lanes are historical.
 
 ## Design priorities, in order
 
@@ -21,7 +21,7 @@ Read the [spec](README.md), [stack decision](README.md#mobile-stack), [milestone
 
 ## Screen flow
 
-Use the [current boards](design/mockups/README.md) for screen order: Home → New visit / Past visits, with Resume first when available. Put Settings & diagnostics outside the main task. The table below defines field behaviour; production submit/reviewer routes are out of scope; Android demo sends follow the separate demo contract.
+Use the [current boards](design/mockups/README.md) for screen order: Home → New visit / Past visits, with Resume first when available. Put Settings & diagnostics outside the main task. The table below defines field behaviour; production submit/reviewer routes are out of scope; Android intake and standalone demo follow their respective contracts.
 
 | Screen | What leads | Interaction and fallback |
 | --- | --- | --- |

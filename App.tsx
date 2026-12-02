@@ -15,6 +15,7 @@ import { googleDelivery, isActor, makeSyncRunner, prepareSubmission, scopeFor, s
   type Destination, type Submission, type SyncItem, type VisitProvider } from './src/visit-sync';
 import { bundledStation, finishVisit, newVisit, newVisitId, recordObservation, sortedHistory, observationState, summarizeObservations, samplingTimeStatus, skipObservation, skipRemainingDeeper, skipReasonLabel, type SkipReason, type Observation, type StationSnapshot, type Visit } from './src/visits';
 import { googleResult, makeDemoPayload, parseSamples, samplesForLake, sheetStatus, type RemoteProfile } from './src/demo-exchange';
+import { destinationFor, lakeConsent, lakeConsentScope, lakeConsentSeason, lakeWorkbook } from './src/lake-workbook';
 import { StationPackSettings } from './src/StationPackSettings';
 import { loadLakeSetups, loadStationPack } from './src/station-pack-storage';
 import { stationPackKey, type StationPack } from './src/station-pack';
@@ -158,7 +159,7 @@ function GpsCheck({ back }: { back: () => void }) {
 }
 
 const googleSandbox = Platform.OS === 'android'
-  ? requireOptionalNativeModule<{ check(id: string): Promise<string>; checkAuthorization(): Promise<string>; connectDemo(id: string): Promise<string>; writeDemo(id: string, actor: string, visit: string, payload: string): Promise<string>; readDemo(id: string): Promise<string>; connectSync(id: string): Promise<string>; writeSync(id: string, actor: string, visit: string, payload: string): Promise<string>; isSyncOnline(): Promise<boolean> }>('WlcfGoogleSandbox')
+  ? requireOptionalNativeModule<{ check(id: string): Promise<string>; checkAuthorization(): Promise<string>; connectDemo(id: string): Promise<string>; writeDemo(id: string, actor: string, visit: string, payload: string): Promise<string>; readDemo(id: string): Promise<string>; connectSync(id: string): Promise<string>; connectLake(id: string, actor: string): Promise<string>; readLake(id: string): Promise<string>; writeSync(id: string, actor: string, visit: string, payload: string): Promise<string>; isSyncOnline(): Promise<boolean> }>('WlcfGoogleSandbox')
   : null;
 
 const googleResults: Record<string, string> = {
@@ -228,7 +229,7 @@ function GoogleSandbox({ back, demoSheet, setDemoSheet, setups, openDemo }: {
     setBusy(true);
     setResult('');
     try {
-      setResult(id ? await module.check(id) : await module.checkAuthorization());
+      setResult(id ? (mode === 'lake' ? googleResult(await module.connectLake(id,'')).status.replace(/^connected$/,'confirmed') : await module.check(id)) : await module.checkAuthorization());
     } catch {
       setResult('unavailable');
     } finally {
@@ -431,6 +432,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   const [syncItems,setSyncItems] = useState<SyncItem[]>([]);
   const [syncError,setSyncError] = useState('');
   const [syncBusy,setSyncBusy] = useState(false);
+  const [syncLake,setSyncLake] = useState('');
   const [syncScope,setSyncScope] = useState('');
   const [syncYear,setSyncYear] = useState(() => String(new Date().getFullYear()));
   const [syncTarget,setSyncTarget] = useState('');
@@ -494,11 +496,23 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
       setRoutes(await loadRoutes(db));setSyncTarget('');
     });
   }
+  async function enableLakeSync(pack: Extract<StationPack,{schemaVersion:3}>) {
+    if (!syncModule) return;
+    await handleSync(async () => {
+      const target = lakeWorkbook(pack)!;
+      const r = googleResult(await syncModule.connectLake(target, ''));
+      if (r.status !== 'connected' || !isActor(r.actor)) {
+        setSyncError(sheetStatus[r.status] ?? authorizationDiagnostic(r.status) ?? 'Google could not verify edit access.'); return;
+      }
+      await saveRoute(db,{provider:sheetsProvider,scope:lakeConsentScope(pack),season:lakeConsentSeason,target,actor:r.actor});
+      setRoutes(await loadRoutes(db));
+    });
+  }
   async function reconnectSync(item: SyncItem) {
     if (!syncModule) return;
     let verified = false;
     await handleSync(async ()=>{
-      const r=googleResult(await syncModule.connectSync(item.route.target));
+      const r=googleResult(await syncModule.connectLake(item.route.target,item.route.actor));
       if (r.status!=='connected' || r.actor!==item.route.actor) {
         setSyncError(r.status==='connected' ? 'Choose the original Google account. The visit was not moved.'
           : sheetStatus[r.status] ?? 'Google could not reconnect to the original Sheet.');return;
@@ -554,7 +568,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     void change(newVisit(newVisitId(), station, mode, initials, new Date()), () => setScreen('details'));
   }
   function syncRoute(v: Visit) {
-    return syncModule ? routes.find(r=>r.scope===scopeFor(v.station) && r.season===v.details.date?.trim().slice(0,4)) : undefined;
+    return syncModule ? destinationFor(v.station,v.details.date,setups,routes) : undefined;
   }
   function saveFinished(partial: boolean) {
     const v = current.current;
@@ -620,17 +634,17 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     finally {transition.current=false;setBusy(false);}
   }
   async function getSamples(setup?: StationPack) {
-    const target = setup?.schemaVersion === 3 ? setup.demoSheet : demoSheet;
+    const target = setup?.schemaVersion === 3 ? lakeWorkbook(setup) : demoSheet;
     if(!target || !googleSandbox || sampleGate.current)return;
     sampleGate.current=true;setSampleBusy(true);setSampleFeedback('');
     try {
-      const r=googleResult(await googleSandbox.readDemo(target));
+      const r=googleResult(await (setup?.schemaVersion === 3 ? googleSandbox.readLake(target) : googleSandbox.readDemo(target)));
       if(r.status==='loaded'){
         const parsed=parseSamples(r.samples);
-        const visible = setup?.schemaVersion === 3 ? samplesForLake(parsed, setup.lake.name, stationPackKey(setup)) : parsed;
+        const visible = setup?.schemaVersion === 3 ? samplesForLake(parsed, setup.lake.name, stationPackKey(setup), setup.organization.displayName) : parsed;
         if(setup?.schemaVersion === 3) setLakeSamples(prev=>({...prev,[stationPackKey(setup)]:visible}));
         else setSamples(visible);
-        setSampleFeedback(visible.length ? `${visible.length} read-only sample visits loaded${r.limited?' (recent eligible tabs only)':''}.` : 'No matching sample visits were found in the demo Sheet.');
+        setSampleFeedback(visible.length ? `${visible.length} Sheet visits loaded${r.limited?' (recent eligible tabs only)':''}.` : 'No matching visits were found in this Sheet.');
       } else setSampleFeedback(sheetStatus[r.status]??authorizationDiagnostic(r.status)??'Could not load samples.');
     } catch {setSampleFeedback('Could not load samples. Local visits are unchanged.');}
     finally {sampleGate.current=false;setSampleBusy(false);}
@@ -691,7 +705,10 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
 
   if(screen==='sync') {
     const unresolved = syncItems.filter(x=>x.state!=='delivered');
-    const selected = stations.find(st=>scopeFor(st)===syncScope);
+    const selected = stations.find(st=>st.bundledDemo && scopeFor(st)===syncScope);
+    const lakes = setups.filter((p): p is Extract<StationPack,{schemaVersion:3}> => p.schemaVersion === 3);
+    const selectedLake = lakes.find(p=>stationPackKey(p)===syncLake);
+    const consent = selectedLake && lakeConsent(selectedLake,routes);
     const connected = routes.find(r=>r.scope===syncScope && r.season===syncYear);
     const reconnects = unresolved.filter((x,i)=>x.state==='reconnect' && unresolved.findIndex(y=>
       y.state==='reconnect' && y.route.target===x.route.target && y.route.actor===x.route.actor)===i);
@@ -706,10 +723,23 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
       {unresolved.some(x=>x.state==='conflict') && <Text style={s.warning}>A Sheet needs review. The app won’t overwrite existing data.</Text>}
       {!!syncError && <Text accessibilityLiveRegion="polite" style={s.warning}>{syncError}</Text>}
       <View style={s.card}>
-        <Text accessibilityRole="header" style={s.lead}>Set up an intake Sheet</Text>
+        <Text accessibilityRole="header" style={s.lead}>Lake workbooks</Text>
+        <Text style={s.body}>Lake setup chooses the same Sheet for history and sync. Enable sync once per lake to send future finished visits. Use a private test Sheet and made-up readings only. Importing a setup does not upload anything.</Text>
+        {lakes.map(p=><MenuRow key={stationPackKey(p)} title={p.lake.name}
+          subtitle={lakeConsent(p,routes)?'Auto-sync on':'Auto-sync off'} selected={syncLake===stationPackKey(p)}
+          action={()=>{setSyncLake(stationPackKey(p));setSyncScope('');}} disabled={syncBusy} />)}
+        {selectedLake && (consent
+          ? <Button title="Turn off for future visits" secondary disabled={syncBusy} action={()=>void handleSync(async()=>{
+            await disableRoute(db,consent);setRoutes(await loadRoutes(db));
+          })} />
+          : <Button title="Enable lake sync" disabled={syncBusy || !routeReady} action={()=>void enableLakeSync(selectedLake)} />)}
+        {!lakes.length && <Text style={s.meta}>Import a lake setup to connect its workbook.</Text>}
+      </View>
+      <View style={s.card}>
+        <Text accessibilityRole="header" style={s.lead}>Standalone Demo Dock</Text>
         <Text style={s.body}>For this pilot use a private, dedicated Google Sheet and made-up data. Connecting it enables future finished visits for this station and year to send readings, details, initials and notes. Existing visits won’t be sent.</Text>
-        {stations.map(st=><MenuRow key={scopeFor(st)} title={st.lake} subtitle={st.name} selected={syncScope===scopeFor(st)}
-          action={()=>{setSyncScope(scopeFor(st));setSyncTarget('');}} disabled={syncBusy} />)}
+        {stations.filter(st=>st.bundledDemo).map(st=><MenuRow key={scopeFor(st)} title={st.lake} subtitle={st.name} selected={syncScope===scopeFor(st)}
+          action={()=>{setSyncScope(scopeFor(st));setSyncTarget('');setSyncLake('');}} disabled={syncBusy} />)}
         {selected && <>
           <Text style={s.label}>Original sampling year</Text>
           <TextInput accessibilityLabel="Original sampling year" style={s.input} keyboardType="number-pad" maxLength={4}
@@ -733,7 +763,7 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
     <Text accessibilityRole="header" style={s.title}>Settings</Text>
     <MenuRow title="Lake data" subtitle="Manage lakes available offline" action={()=>setScreen('packs')} />
     <MenuRow title="Volunteer initials" subtitle={initials||'Not set'} action={()=>setScreen('setup')} />
-    {syncModule && <MenuRow title="Visit sync" subtitle="Connect a private intake Sheet" action={()=>openSync('settings')} />}
+    {syncModule && <MenuRow title="Visit sync" subtitle="Manage lake sync and queued visits" action={()=>openSync('settings')} />}
     <MenuRow title="Diagnostics" subtitle="Check GPS and Google access" action={()=>setScreen('diagnostics')} />
   </Frame>;
   if(screen==='packs')return <SafeAreaView style={s.safe}><StationPackSettings db={db} activePack={activePack} setups={setups} onChanged={pack=>{
@@ -808,10 +838,12 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   }
   if(screen==='history'){
     const localRows=sortedHistory(history.filter(v=>visitLakeKey(v.station)===lake));
-    const remoteRows=sortedHistory((lakeSetup ? lakeSamples[lake] ?? [] : samples).map(a=>a.visit).filter(v=>visitLakeKey(v.station)===lake));
+    const deliveredLocal = new Set(localRows.filter(v=>syncMap.get(v.id)?.state==='delivered' && syncMap.get(v.id)?.route.target===lakeWorkbook(lakeSetup)).map(v=>v.id));
+    const remoteRows=sortedHistory((lakeSetup ? lakeSamples[lake] ?? [] : samples).map(a=>a.visit)
+      .filter(v=>visitLakeKey(v.station)===lake && !(v.id.startsWith('sample-intake-') && deliveredLocal.has(v.id.slice('sample-intake-'.length)))));
     return <Frame back={safeReturn}>
       <Text accessibilityRole="header" style={s.title}>Past visits</Text><Text style={s.lead}>{lakeName}</Text>
-      {lakeSetup && googleSandbox && <><Button title={sampleBusy?'Loading samples…':'Load samples from this lake’s Sheet'} secondary disabled={sampleBusy} action={()=>void getSamples(lakeSetup)} />
+      {lakeSetup && googleSandbox && <><Button title={sampleBusy?'Loading visits…':'Load visits from this lake’s Sheet'} secondary disabled={sampleBusy} action={()=>void getSamples(lakeSetup)} />
         <Text accessibilityLiveRegion="polite" style={s.body}>{sampleFeedback}</Text></>}
       <VisitHistoryList localRows={localRows} remoteRows={remoteRows} onLocal={showLocal} onRemote={showRemote} />
     </Frame>;

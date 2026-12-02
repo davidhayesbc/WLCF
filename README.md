@@ -1,6 +1,6 @@
 # WLCF · Whistler Lakes field-app prototype
 
-**Status:** The visit-flow preview supports offline field/paper visits, local history and depth profiles, and test lake-pack JSON import on Android and iOS. Android has optional, separate [demo Sheet send and sample history](design/demo-exchange-contract.md) and [Google diagnostics](design/google-sandbox-test.md). Only explicitly sent synthetic visits from the built-in demo can be written; no automatic sync, live routing, or custom backend. [Phone acceptance checklist](design/demo-sheet-phone-test.md).
+**Status:** The visit-flow preview supports offline field/paper visits, local history and depth profiles, and test lake-pack JSON import on Android and iOS. Android has optional, separate [demo Sheet send and sample history](design/demo-exchange-contract.md) and [Google diagnostics](design/google-sandbox-test.md). On Android, each imported test lake uses the workbook in its JSON for both history and opt-in visit sync. Finished visits queue locally and sync when the app is open and online. No live routing by default or custom backend. [Phone acceptance checklist](design/visit-sync-phone-test.md).
 
 [Current visit-flow and diagnostics mockups](design/mockups/README.md) · [Historical field and handoff walkthrough](design/field-ux.svg) · [Agent UX guide](AGENTS.md) · [Organization packs and optional branding](design/organization-packs.md)
 

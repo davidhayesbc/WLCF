@@ -28,12 +28,24 @@ private const val FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 
 class GoogleSandboxModule : Module() {
   private data class Check(val id: String?, val promise: Promise, val mode: String = "check",
-    val actor: String = "", val visit: String = "", val payload: String = "")
+    val actor: String = "", val visit: String = "", val payload: String = "",
+    var picker: Boolean = false, var triedCached: Boolean = false)
   private val main = Handler(Looper.getMainLooper())
   private var pending: Check? = null
   private data class MemoryGrant(val token: String, val expires: Long)
   private val grants = mutableMapOf<String, MemoryGrant>()
-  private fun silent(check: Check) = check.mode == "sync"
+  private fun lakeAction(check: Check) = check.mode == "lake-connect" || check.mode == "lake-history"
+  private fun reusable(check: Check) = check.mode == "sync" || lakeAction(check)
+  private val needsFile = setOf("authorization", "sheet_access", "not_found", "account_changed")
+  private fun requirePicker(check: Check) {
+    if (pending !== check) return
+    val activity = appContext.currentActivity
+    if (activity == null || activity.isFinishing) finish(check, "unavailable")
+    else {
+      check.picker = true
+      authorize(activity, check)
+    }
+  }
 
 
   override fun definition() = ModuleDefinition {
@@ -55,6 +67,12 @@ class GoogleSandboxModule : Module() {
     }
     AsyncFunction("connectSync") { id: String, promise: Promise ->
       requestCheck(id, promise, "sync-connect")
+    }
+    AsyncFunction("connectLake") { id: String, actor: String, promise: Promise ->
+      requestCheck(id, promise, "lake-connect", actor)
+    }
+    AsyncFunction("readLake") { id: String, promise: Promise ->
+      requestCheck(id, promise, "lake-history")
     }
     AsyncFunction("writeSync") { id: String, actor: String, visit: String, payload: String, promise: Promise ->
       requestCheck(id, promise, "sync", actor, visit, payload)
@@ -107,21 +125,27 @@ class GoogleSandboxModule : Module() {
 
   private fun begin(activity: Activity, check: Check) {
     pending = check
-    try {
-      if (silent(check)) {
-        val prior = grants[check.id]
-        if (prior != null && SystemClock.elapsedRealtime() < prior.expires) {
-          runSheet(check, prior.token)
-          return
-        }
+    if (reusable(check)) {
+      val prior = grants[check.id]
+      if (prior != null && SystemClock.elapsedRealtime() < prior.expires) {
+        check.triedCached = true
+        runSheet(check, prior.token)
+        return
       }
+    }
+    check.picker = check.id != null && !reusable(check)
+    authorize(activity, check)
+  }
+
+  private fun authorize(activity: Activity, check: Check) {
+    try {
       val builder = AuthorizationRequest.builder()
         .setRequestedScopes(listOf(Scope(FILE_SCOPE)))
         .setOptOutIncludingGrantedScopes(true)
       if (check.id == null) {
         // Control: keep account choice, but don't force consent on a bare token request.
         builder.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT)
-      } else if (!silent(check)) {
+      } else if (check.picker) {
         builder.setPrompt(AuthorizationRequest.Prompt.CONSENT or AuthorizationRequest.Prompt.SELECT_ACCOUNT)
           .addResourceParameter(ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
           .addResourceParameter(ResourceParameter.PICKER_MIMETYPES, SHEET)
@@ -133,8 +157,8 @@ class GoogleSandboxModule : Module() {
         .addOnSuccessListener { result ->
           if (pending === check) {
             val intent = result.pendingIntent
-            if (silent(check) && result.hasResolution()) {
-              finish(check, "reconnect")
+            if (reusable(check) && !check.picker && result.hasResolution()) {
+              if (lakeAction(check)) requirePicker(check) else finish(check, "reconnect")
             } else if (intent != null && result.hasResolution()) {
               try {
                 activity.startIntentSenderForResult(intent.intentSender, REQUEST, null, 0, 0, 0)
@@ -148,9 +172,10 @@ class GoogleSandboxModule : Module() {
         }
          .addOnFailureListener {
           val code = (it as? ApiException)?.statusCode
-          finish(check, if (!silent(check)) authFailure("request", it)
-            else if (code in setOf(CommonStatusCodes.SIGN_IN_REQUIRED, CommonStatusCodes.RESOLUTION_REQUIRED)) "reconnect"
-            else "sheet_unavailable")
+          val needsAccount = code in setOf(CommonStatusCodes.SIGN_IN_REQUIRED, CommonStatusCodes.RESOLUTION_REQUIRED)
+          if (lakeAction(check) && !check.picker && needsAccount) requirePicker(check)
+          else finish(check, if (check.mode != "sync") authFailure("request", it)
+            else if (needsAccount) "reconnect" else "sheet_unavailable")
         }
     } catch (e: Exception) {
       finish(check, authFailure("request", e))
@@ -173,9 +198,9 @@ class GoogleSandboxModule : Module() {
     }
     val picked = grant.tokenResponseParams?.getString("picked_file_ids")
     when {
-      !silent(check) && picked.isNullOrEmpty() -> finish(check, "no_selection")
-      !silent(check) && picked != id -> finish(check, "wrong_file")
-      !hasExactGrant || token == null -> finish(check, "authorization")
+      check.picker && picked.isNullOrEmpty() -> finish(check, "no_selection")
+      check.picker && picked != id -> finish(check, "wrong_file")
+      !hasExactGrant || token == null -> if (lakeAction(check) && !check.picker) requirePicker(check) else finish(check, "authorization")
       else -> runSheet(check, token)
     }
   }
@@ -186,18 +211,33 @@ class GoogleSandboxModule : Module() {
     Thread {
       val api = DemoSheetApi(id, token)
       val result = when (check.mode) {
-        "connect", "sync-connect" -> api.connect()
+        "connect", "sync-connect", "lake-connect" -> api.connect(check.actor)
         "write" -> api.submit(check.actor, check.visit, check.payload)
         "sync" -> api.submitVisit(check.actor, check.visit, check.payload)
         "history" -> api.history()
+        "lake-history" -> api.history(includeIntake = true)
         else -> readMetadata(id, token)
       }
       main.post {
         if (pending === check) {
-          if (check.mode == "sync-connect" && result.startsWith("{") || silent(check) && result == "delivered") {
+          val connected = (check.mode == "sync-connect" || check.mode == "lake-connect")
+            && result.startsWith("{")
+          val historyLoaded = check.mode == "lake-history" && result.startsWith("{")
+          if (connected || historyLoaded || check.mode == "sync" && result == "delivered") {
             if (grants[id]?.token != token) grants[id] = MemoryGrant(token, SystemClock.elapsedRealtime() + 2700000L)
-          } else if (silent(check) && result in setOf("authorization", "account_changed", "sheet_access", "not_editor")) {
+          } else if (reusable(check) && (result in needsFile
+            || check.mode == "lake-connect" && result == "not_editor")) {
             grants.remove(id)
+            val activity = appContext.currentActivity
+            if (result == "authorization" && check.triedCached && activity != null && !activity.isFinishing) {
+              check.triedCached = false
+              authorize(activity, check)
+              return@post
+            }
+            if (lakeAction(check) && !check.picker) {
+              requirePicker(check)
+              return@post
+            }
           }
           finish(check, result)
         }
