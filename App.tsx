@@ -16,6 +16,7 @@ import { googleDelivery, isActor, makeSyncRunner, prepareSubmission, scopeFor, s
 import { bundledStation, finishVisit, newVisit, newVisitId, recordObservation, sortedHistory, observationState, summarizeObservations, samplingTimeStatus, skipObservation, skipRemainingDeeper, skipReasonLabel, type SkipReason, type Observation, type StationSnapshot, type Visit } from './src/visits';
 import { googleResult, makeDemoPayload, parseSamples, samplesForLake, sheetStatus, type RemoteProfile } from './src/demo-exchange';
 import { destinationFor, lakeConsent, lakeWorkbook } from './src/lake-workbook';
+import { OpenLakeFile } from './src/OpenLakeFile';
 import { StationPackSettings } from './src/StationPackSettings';
 import { loadLakeSetups, loadStationPack } from './src/station-pack-storage';
 import { stationPackKey, type StationPack } from './src/station-pack';
@@ -700,327 +701,332 @@ function Demo({ db, local, initialInitials, initialDemoSheet, initialPack, initi
   const renderHeading=(title:string)=> <><Text accessibilityRole="header" style={s.title}>{title}</Text>
     {draft && <Text style={s.body}>{draft.station.lake} · {draft.station.name}{draft.source==='paper'?' · From paper':''}</Text>}</>;
 
-  if(screen==='discard'&&draft)return <Frame back={safeReturn}>
-    {renderHeading('Discard unfinished visit?')}
-    <Text style={s.body}>This permanently removes this draft and its readings from this phone. Past visits won’t change.</Text>
-    <Button title="Keep draft" action={safeReturn} disabled={busy} />
-    <Button title="Discard draft" action={()=>void discardDraft()} secondary disabled={busy} />
-    {!!warning && <Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
-  </Frame>;
-
-  function visitSyncStatus(v: Visit, from: 'profile'|'saved') {
-    const row=syncMap.get(v.id);
-    return <View style={s.card}>
-      <Text accessibilityLiveRegion="polite" style={s.status}>{row?syncLabel[row.state]:'Saved on this phone · Not synced'}</Text>
-      {!!row && row.state!=='delivered' && <Button title={row.state==='waiting'?'Sync now':'Visit sync'} secondary
-        action={row.state==='waiting'?()=>void syncNow():()=>openSync(from)} disabled={syncBusy} />}
-      {syncError && row?.state==='waiting' ? <Text accessibilityLiveRegion="polite" style={s.warning}>{syncError}</Text> : null}
-    </View>;
-  }
-
-  if(screen==='sync') {
-    const unresolved = syncItems.filter(x=>x.state!=='delivered');
-    const deliveredCount = syncItems.length - unresolved.length;
-    const selected = stations.find(st=>st.bundledDemo && scopeFor(st)===syncScope);
-    const lakes = setups.filter((p): p is Extract<StationPack,{schemaVersion:3}> => p.schemaVersion === 3);
-    const selectedLake = lakes.find(p=>stationPackKey(p)===syncLake);
-    const consent = selectedLake && lakeConsent(selectedLake,routes);
-    const connected = routes.find(r=>r.scope===syncScope && r.season===syncYear);
-    const reconnects = unresolved.filter((x,i)=>x.state==='reconnect' && unresolved.findIndex(y=>
-      y.state==='reconnect' && y.route.target===x.route.target && y.route.actor===x.route.actor)===i);
-    return <Frame back={safeReturn}>
-      <Text accessibilityRole="header" style={s.title}>Visit sync</Text>
-      <Text style={s.body}>Finished visits sync when WLCF is open and online. Drafts stay on this phone.</Text>
-      <Text accessibilityLiveRegion="polite" style={s.status}>{unresolved.length
-        ? `${unresolved.length} not yet synced` : 'No visits waiting to sync'}{deliveredCount > 0
-        ? ` · ${deliveredCount} visit${deliveredCount === 1 ? '' : 's'} synced` : ''}</Text>
-      <Button title={syncBusy?'Working…':'Sync now'} disabled={syncBusy} action={()=>void syncNow()} />
-      {reconnects.map(x=><Button key={x.id} title={`Reconnect Google · ${history.find(v=>v.id===x.id)?.station.lake ?? 'saved visit'}`}
-        secondary disabled={syncBusy} action={()=>void reconnectSync(x)} />)}
-      {unresolved.some(x=>x.state==='conflict') && <Text style={s.warning}>A Sheet needs review. The app won’t overwrite existing data.</Text>}
-      {!!syncError && <Text accessibilityLiveRegion="polite" style={s.warning}>{syncError}</Text>}
-      {!!syncNotice && <Text accessibilityLiveRegion="polite" style={s.meta}>{syncNotice}</Text>}
-      <View style={s.card}>
-        <Text accessibilityRole="header" style={s.lead}>Lake workbooks</Text>
-        <Text style={s.body}>Lake setup chooses the same Sheet for history and sync. Enabling sync queues eligible saved visits and sends newly finished visits. Use a private test Sheet and made-up readings only. Importing a setup does not upload anything.</Text>
-        {lakes.map(p=><MenuRow key={stationPackKey(p)} title={p.lake.name}
-          subtitle={lakeConsent(p,routes)?'Auto-sync on':'Auto-sync off'} selected={syncLake===stationPackKey(p)}
-          action={()=>{setSyncLake(stationPackKey(p));setSyncScope('');setSyncNotice('');}} disabled={syncBusy} />)}
-        {selectedLake && (consent
-          ? <><Button title="Queue saved visits" disabled={syncBusy} action={()=>{setSyncNotice('');void handleSync(()=>refreshQueuedLakeVisits(selectedLake));}} />
-          <Button title="Turn off for future visits" secondary disabled={syncBusy} action={()=>void handleSync(async()=>{
-            await disableRoute(db,consent);setRoutes(await loadRoutes(db));setSyncNotice('');
-          })} /></>
-          : <Button title="Enable lake sync" disabled={syncBusy || !routeReady} action={()=>void enableLakeSync(selectedLake)} />)}
-        {!lakes.length && <Text style={s.meta}>Import a lake setup to connect its workbook.</Text>}
-      </View>
-      <View style={s.card}>
-        <Text accessibilityRole="header" style={s.lead}>Standalone Demo Dock</Text>
-        <Text style={s.body}>For this pilot use a private, dedicated Google Sheet and made-up data. Connecting it enables future finished visits for this station and year to send readings, details, initials and notes. Existing visits won’t be sent.</Text>
-        {stations.filter(st=>st.bundledDemo).map(st=><MenuRow key={scopeFor(st)} title={st.lake} subtitle={st.name} selected={syncScope===scopeFor(st)}
-          action={()=>{setSyncScope(scopeFor(st));setSyncTarget('');setSyncLake('');}} disabled={syncBusy} />)}
-        {selected && <>
-          <Text style={s.label}>Original sampling year</Text>
-          <TextInput accessibilityLabel="Original sampling year" style={s.input} keyboardType="number-pad" maxLength={4}
-            value={syncYear} onChangeText={setSyncYear} editable={!syncBusy} />
-          {connected && <Text style={s.status}>Auto-sync on · Sheet ending {connected.target.slice(-6)}</Text>}
-          <Text style={s.label}>Private intake Sheet link</Text>
-          <TextInput accessibilityLabel="Private intake Sheet link" style={s.input} autoCapitalize="none" autoCorrect={false}
-            value={syncTarget} onChangeText={setSyncTarget} editable={!syncBusy} />
-          <Button title={connected?'Replace destination for future visits':'Connect and enable auto-sync'}
-            disabled={syncBusy || !routeReady || !syncTarget.trim()} action={()=>void configureSync()} />
-          {connected && <Button title="Turn off for future visits" secondary disabled={syncBusy} action={()=>void handleSync(async()=>{
-            await disableRoute(db,connected);setRoutes(await loadRoutes(db));
-          })} />}
-          <Text style={s.meta}>Changes here never reroute visits already in the queue.</Text>
-        </>}
-      </View>
-    </Frame>;
-  }
-
-  if(screen==='settings')return <Frame back={safeReturn}>
-    <Text accessibilityRole="header" style={s.title}>Settings</Text>
-    <MenuRow title="Lake data" subtitle="Manage lakes available offline" action={()=>setScreen('packs')} />
-    <MenuRow title="Volunteer initials" subtitle={initials||'Not set'} action={()=>setScreen('setup')} />
-    {syncModule && <MenuRow title="Visit sync" subtitle="Manage lake sync and queued visits" action={()=>openSync('settings')} />}
-    <MenuRow title="Diagnostics" subtitle="Check GPS and Google access" action={()=>setScreen('diagnostics')} />
-  </Frame>;
-  if(screen==='packs')return <SafeAreaView style={s.safe}><StationPackSettings db={db} activePack={activePack} setups={setups} onChanged={pack=>{
+  const packSettings = {db, activePack, setups, onChanged: (pack: StationPack) => {
     setActivePack(pack);setPackWarning(false);
     if(pack.schemaVersion === 3){
       const key = stationPackKey(pack);
       setSetups(prev=>[...prev.filter(p=>stationPackKey(p)!==key),pack].sort((a,b)=>stationPackKey(a).localeCompare(stationPackKey(b))));
       setLakeSamples(prev=>({...prev,[key]:[]}));
     }
-  }} onBack={()=>setScreen('settings')} /></SafeAreaView>;
-  if(screen==='setup')return <AppSetup initial={initials} back={()=>setScreen('settings')} save={async value=>{await saveVolunteerInitials(db,value);setInitials(value);}} />;
-  if(screen==='diagnostics')return <Frame back={safeReturn}>
-    <Text accessibilityRole="header" style={s.title}>Diagnostics</Text>
-    <Text style={s.body}>Optional checks on shore. You don’t need these to record a visit.</Text>
-    <MenuRow title="Test GPS" subtitle="Check accuracy and permission" action={()=>setScreen('gps')} />
-    <MenuRow title="Test Google connection" subtitle="Check sign-in and Sheet access" action={()=>openGoogle('diagnostics')} />
-  </Frame>;
-  if(screen==='gps')return <GpsCheck back={()=>setScreen('diagnostics')} />;
-  if(screen==='google')return <GoogleSandbox openDemo={googleReturn!=='diagnostics'} back={()=>setScreen(googleReturn)} demoSheet={demoSheet} setups={setups} setDemoSheet={async id=>{
-    await saveDemoSheet(db,id);setDemoSheet(id);setSamples([]);setSampleFeedback('');
-  }} />;
+  }};
+  return <>{renderScreen()}<OpenLakeFile {...packSettings} /></>;
 
-  if(screen==='home'){
-    const branding = activePack && activePack.schemaVersion !== 3 ? activePack : organizationExample;
-    const brand=branding.branding?.logo;
-    return <Frame>
-      <BrandHeader logo={brand?.base64} name={branding.organization.displayName} />
-      {packWarning && <Text style={s.warning}>Some imported lake data could not be loaded. The built-in demo is available; check Settings.</Text>}
-      {draft && <View style={[s.card, s.resumeCard]}>
-        <Text accessibilityRole="header" style={s.lead}>Visit in progress</Text>
-        <Text style={s.meta}>{draft.station.lake} · {draft.details.date||'No date yet'}</Text>
-        <Text style={s.meta}>{draft.lastScreen==='depth'?`Next: ${draft.observations[draft.cursor].depth||'unspecified'} m`:draft.lastScreen==='review'?'Ready to review':'Visit details'}{draft.source==='paper'?' · From paper':''}</Text>
-        <Button title="Resume visit" icon="›" action={()=>setScreen(draft.lastScreen)} />
-        <BackLink label="Discard unfinished visit" danger action={()=>discardPreview('home')} />
-      </View>}
-      {!draft && <Button title="New visit" icon="+" action={()=>begin('field')} />}
-      <MenuRow title="Past visits" icon="◷" action={()=>begin('history')} />
-      {!draft && <MenuRow title="Enter from paper" icon="▤" action={()=>begin('paper')} />}
-      {syncModule && !!syncItems.some(row=>row.state!=='delivered') && <MenuRow title="Visit sync" subtitle="See visits waiting to sync" action={()=>openSync('home')} />}
-      <MenuRow title="Settings & diagnostics" icon="≡" action={()=>setScreen('settings')} />
+  function renderScreen() {
+    if(screen==='discard'&&draft)return <Frame back={safeReturn}>
+      {renderHeading('Discard unfinished visit?')}
+      <Text style={s.body}>This permanently removes this draft and its readings from this phone. Past visits won’t change.</Text>
+      <Button title="Keep draft" action={safeReturn} disabled={busy} />
+      <Button title="Discard draft" action={()=>void discardDraft()} secondary disabled={busy} />
+      {!!warning && <Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
     </Frame>;
-  }
-  if(screen==='lake'){
-    const sources = mode === 'history' ? [...samples.map(s=>s.visit.station), ...history.map(v=>v.station), ...stations] : stations;
-    const lakes = Array.from(new Map(sources.map(st=>[visitLakeKey(st), st])).entries());
-    const options=stations.filter(st=>visitLakeKey(st)===lake);
-    return <Frame back={safeReturn}>
-      <Text accessibilityRole="header" style={s.title}>Choose a lake</Text>
-      <Text style={s.body}>{mode==='paper'?'From paper':mode==='history'?'Past visits':'New visit'} · Available offline</Text>
-      {lakes.map(([key,st])=>{
-        const available=stations.filter(item=>visitLakeKey(item)===key);
-        const title=lakes.filter(([,item])=>item.lake===st.lake).length>1 ? `${st.lake} · ${st.organization}` : st.lake;
-        const stationText=available.length===1 ? available[0].name : `${available.length} stations`;
-        return <MenuRow key={key} title={title} subtitle={mode==='history' ? (st.bundledDemo?'Training':undefined) : `${stationText} · Training`}
-          selected={key===lake} disabled={busy||sampleBusy} action={()=>{
-            setLake(key);
-            if(mode==='history'){setSampleFeedback('');setScreen('history');}
-            else if(available.length===1)makeVisit(available[0]);
-          }} />;
-      })}
-      {mode!=='history' && options.length>1 && <View style={s.card}><Text style={s.lead}>Choose a station</Text>
-        {options.map(st=><MenuRow key={st.packId+st.id} title={st.name} subtitle={st.accessMode} action={()=>makeVisit(st)} disabled={busy} />)}
-      </View>}
-      {mode!=='history' && report}
-      {mode==='history' && <>
-        {googleSandbox && (demoSheet
-          ? <Button title={sampleBusy?'Loading samples…':(setups.length ? 'Load standalone demo Sheet samples' : 'Load samples from demo Sheet')} action={()=>void getSamples()} secondary disabled={sampleBusy} />
-          : <Button title="Set up demo Sheet samples" action={()=>openGoogle('lake')} secondary />)}
-        <Text accessibilityLiveRegion="polite" style={s.body}>{sampleFeedback}</Text>
-      </>}
+
+    function visitSyncStatus(v: Visit, from: 'profile'|'saved') {
+      const row=syncMap.get(v.id);
+      return <View style={s.card}>
+        <Text accessibilityLiveRegion="polite" style={s.status}>{row?syncLabel[row.state]:'Saved on this phone · Not synced'}</Text>
+        {!!row && row.state!=='delivered' && <Button title={row.state==='waiting'?'Sync now':'Visit sync'} secondary
+          action={row.state==='waiting'?()=>void syncNow():()=>openSync(from)} disabled={syncBusy} />}
+        {syncError && row?.state==='waiting' ? <Text accessibilityLiveRegion="polite" style={s.warning}>{syncError}</Text> : null}
+      </View>;
+    }
+
+    if(screen==='sync') {
+      const unresolved = syncItems.filter(x=>x.state!=='delivered');
+      const deliveredCount = syncItems.length - unresolved.length;
+      const selected = stations.find(st=>st.bundledDemo && scopeFor(st)===syncScope);
+      const lakes = setups.filter((p): p is Extract<StationPack,{schemaVersion:3}> => p.schemaVersion === 3);
+      const selectedLake = lakes.find(p=>stationPackKey(p)===syncLake);
+      const consent = selectedLake && lakeConsent(selectedLake,routes);
+      const connected = routes.find(r=>r.scope===syncScope && r.season===syncYear);
+      const reconnects = unresolved.filter((x,i)=>x.state==='reconnect' && unresolved.findIndex(y=>
+        y.state==='reconnect' && y.route.target===x.route.target && y.route.actor===x.route.actor)===i);
+      return <Frame back={safeReturn}>
+        <Text accessibilityRole="header" style={s.title}>Visit sync</Text>
+        <Text style={s.body}>Finished visits sync when WLCF is open and online. Drafts stay on this phone.</Text>
+        <Text accessibilityLiveRegion="polite" style={s.status}>{unresolved.length
+          ? `${unresolved.length} not yet synced` : 'No visits waiting to sync'}{deliveredCount > 0
+          ? ` · ${deliveredCount} visit${deliveredCount === 1 ? '' : 's'} synced` : ''}</Text>
+        <Button title={syncBusy?'Working…':'Sync now'} disabled={syncBusy} action={()=>void syncNow()} />
+        {reconnects.map(x=><Button key={x.id} title={`Reconnect Google · ${history.find(v=>v.id===x.id)?.station.lake ?? 'saved visit'}`}
+          secondary disabled={syncBusy} action={()=>void reconnectSync(x)} />)}
+        {unresolved.some(x=>x.state==='conflict') && <Text style={s.warning}>A Sheet needs review. The app won’t overwrite existing data.</Text>}
+        {!!syncError && <Text accessibilityLiveRegion="polite" style={s.warning}>{syncError}</Text>}
+        {!!syncNotice && <Text accessibilityLiveRegion="polite" style={s.meta}>{syncNotice}</Text>}
+        <View style={s.card}>
+          <Text accessibilityRole="header" style={s.lead}>Lake workbooks</Text>
+          <Text style={s.body}>Lake setup chooses the same Sheet for history and sync. Enabling sync queues eligible saved visits and sends newly finished visits. Use a private test Sheet and made-up readings only. Importing a setup does not upload anything.</Text>
+          {lakes.map(p=><MenuRow key={stationPackKey(p)} title={p.lake.name}
+            subtitle={lakeConsent(p,routes)?'Auto-sync on':'Auto-sync off'} selected={syncLake===stationPackKey(p)}
+            action={()=>{setSyncLake(stationPackKey(p));setSyncScope('');setSyncNotice('');}} disabled={syncBusy} />)}
+          {selectedLake && (consent
+            ? <><Button title="Queue saved visits" disabled={syncBusy} action={()=>{setSyncNotice('');void handleSync(()=>refreshQueuedLakeVisits(selectedLake));}} />
+            <Button title="Turn off for future visits" secondary disabled={syncBusy} action={()=>void handleSync(async()=>{
+              await disableRoute(db,consent);setRoutes(await loadRoutes(db));setSyncNotice('');
+            })} /></>
+            : <Button title="Enable lake sync" disabled={syncBusy || !routeReady} action={()=>void enableLakeSync(selectedLake)} />)}
+          {!lakes.length && <Text style={s.meta}>Import a lake setup to connect its workbook.</Text>}
+        </View>
+        <View style={s.card}>
+          <Text accessibilityRole="header" style={s.lead}>Standalone Demo Dock</Text>
+          <Text style={s.body}>For this pilot use a private, dedicated Google Sheet and made-up data. Connecting it enables future finished visits for this station and year to send readings, details, initials and notes. Existing visits won’t be sent.</Text>
+          {stations.filter(st=>st.bundledDemo).map(st=><MenuRow key={scopeFor(st)} title={st.lake} subtitle={st.name} selected={syncScope===scopeFor(st)}
+            action={()=>{setSyncScope(scopeFor(st));setSyncTarget('');setSyncLake('');}} disabled={syncBusy} />)}
+          {selected && <>
+            <Text style={s.label}>Original sampling year</Text>
+            <TextInput accessibilityLabel="Original sampling year" style={s.input} keyboardType="number-pad" maxLength={4}
+              value={syncYear} onChangeText={setSyncYear} editable={!syncBusy} />
+            {connected && <Text style={s.status}>Auto-sync on · Sheet ending {connected.target.slice(-6)}</Text>}
+            <Text style={s.label}>Private intake Sheet link</Text>
+            <TextInput accessibilityLabel="Private intake Sheet link" style={s.input} autoCapitalize="none" autoCorrect={false}
+              value={syncTarget} onChangeText={setSyncTarget} editable={!syncBusy} />
+            <Button title={connected?'Replace destination for future visits':'Connect and enable auto-sync'}
+              disabled={syncBusy || !routeReady || !syncTarget.trim()} action={()=>void configureSync()} />
+            {connected && <Button title="Turn off for future visits" secondary disabled={syncBusy} action={()=>void handleSync(async()=>{
+              await disableRoute(db,connected);setRoutes(await loadRoutes(db));
+            })} />}
+            <Text style={s.meta}>Changes here never reroute visits already in the queue.</Text>
+          </>}
+        </View>
+      </Frame>;
+    }
+
+    if(screen==='settings')return <Frame back={safeReturn}>
+      <Text accessibilityRole="header" style={s.title}>Settings</Text>
+      <MenuRow title="Lake data" subtitle="Manage lakes available offline" action={()=>setScreen('packs')} />
+      <MenuRow title="Volunteer initials" subtitle={initials||'Not set'} action={()=>setScreen('setup')} />
+      {syncModule && <MenuRow title="Visit sync" subtitle="Manage lake sync and queued visits" action={()=>openSync('settings')} />}
+      <MenuRow title="Diagnostics" subtitle="Check GPS and Google access" action={()=>setScreen('diagnostics')} />
     </Frame>;
-  }
-  if(screen==='history'){
-    const localRows=sortedHistory(history.filter(v=>visitLakeKey(v.station)===lake));
-    const deliveredLocal = new Set(localRows.filter(v=>syncMap.get(v.id)?.state==='delivered' && syncMap.get(v.id)?.route.target===lakeWorkbook(lakeSetup)).map(v=>v.id));
-    const remoteRows=sortedHistory((lakeSetup ? lakeSamples[lake] ?? [] : samples).map(a=>a.visit)
-      .filter(v=>visitLakeKey(v.station)===lake && !(/^(sample-intake-|sample-form-)/.test(v.id) && deliveredLocal.has(v.id.replace(/^(sample-intake-|sample-form-)/,'')))));
-    return <Frame back={safeReturn}>
-      <Text accessibilityRole="header" style={s.title}>Past visits</Text><Text style={s.lead}>{lakeName}</Text>
-      {lakeSetup && googleSandbox && <><Button title={sampleBusy?'Loading visits…':'Load visits from this lake’s Sheet'} secondary disabled={sampleBusy} action={()=>void getSamples(lakeSetup)} />
-        <Text accessibilityLiveRegion="polite" style={s.body}>{sampleFeedback}</Text></>}
-      <VisitHistoryList localRows={localRows} remoteRows={remoteRows} onLocal={showLocal} onRemote={showRemote} />
+    if(screen==='packs')return <SafeAreaView style={s.safe}><StationPackSettings {...packSettings} onBack={()=>setScreen('settings')} /></SafeAreaView>;
+    if(screen==='setup')return <AppSetup initial={initials} back={()=>setScreen('settings')} save={async value=>{await saveVolunteerInitials(db,value);setInitials(value);}} />;
+    if(screen==='diagnostics')return <Frame back={safeReturn}>
+      <Text accessibilityRole="header" style={s.title}>Diagnostics</Text>
+      <Text style={s.body}>Optional checks on shore. You don’t need these to record a visit.</Text>
+      <MenuRow title="Test GPS" subtitle="Check accuracy and permission" action={()=>setScreen('gps')} />
+      <MenuRow title="Test Google connection" subtitle="Check sign-in and Sheet access" action={()=>openGoogle('diagnostics')} />
     </Frame>;
-  }
-  if(screen==='saved'&&profile)return <Frame back={safeReturn}>
-    <Text accessibilityRole="header" style={s.title}>{profile.v.status==='partial'?'Partial visit saved':'Visit saved'}</Text>
-    <Text style={s.lead}>{profile.v.station.lake}</Text>
-    <Text style={s.body}>{profile.v.details.date || 'Date unknown'}{profile.v.details.time ? ` · ${profile.v.details.time}` : ' · Time unknown'}</Text>
-    {visitSyncStatus(profile.v,'saved')}
-    <Button title="View saved visit" action={()=>setScreen('profile')} />
-    <Button title="Return home" secondary action={()=>setScreen('home')} />
-  </Frame>;
-  if(screen==='profile'&&profile){
-    const v=profile.v;
-    return <Frame back={safeReturn}>
-      <Text accessibilityRole="header" style={s.title}>Depth profile</Text>
-      <VisitProfileUI visit={v} remote={profile.remote} />
-      {!profile.remote && <View style={s.card}>
-        <Text accessibilityRole="header" style={s.lead}>Visit details</Text>
-        {detailGroups.flatMap<DetailField>(g=>g.fields).filter(f=>v.details[f.key]?.trim()).map(f=><Text key={f.key} style={s.body}>{f.label}: {v.details[f.key]}</Text>)}
-        {!!v.reason&&<Text style={s.body}>Partial reason: {v.reason}</Text>}
-      </View>}
-      {!profile.remote && visitSyncStatus(v,'profile')}
-      {!profile.remote && !syncMap.has(v.id) && <SendDemo key={v.id} visit={v} db={db} file={demoSheet} openSettings={()=>openGoogle('profile')} />}
+    if(screen==='gps')return <GpsCheck back={()=>setScreen('diagnostics')} />;
+    if(screen==='google')return <GoogleSandbox openDemo={googleReturn!=='diagnostics'} back={()=>setScreen(googleReturn)} demoSheet={demoSheet} setups={setups} setDemoSheet={async id=>{
+      await saveDemoSheet(db,id);setDemoSheet(id);setSamples([]);setSampleFeedback('');
+    }} />;
+
+    if(screen==='home'){
+      const branding = activePack && activePack.schemaVersion !== 3 ? activePack : organizationExample;
+      const brand=branding.branding?.logo;
+      return <Frame>
+        <BrandHeader logo={brand?.base64} name={branding.organization.displayName} />
+        {packWarning && <Text style={s.warning}>Some imported lake data could not be loaded. The built-in demo is available; check Settings.</Text>}
+        {draft && <View style={[s.card, s.resumeCard]}>
+          <Text accessibilityRole="header" style={s.lead}>Visit in progress</Text>
+          <Text style={s.meta}>{draft.station.lake} · {draft.details.date||'No date yet'}</Text>
+          <Text style={s.meta}>{draft.lastScreen==='depth'?`Next: ${draft.observations[draft.cursor].depth||'unspecified'} m`:draft.lastScreen==='review'?'Ready to review':'Visit details'}{draft.source==='paper'?' · From paper':''}</Text>
+          <Button title="Resume visit" icon="›" action={()=>setScreen(draft.lastScreen)} />
+          <BackLink label="Discard unfinished visit" danger action={()=>discardPreview('home')} />
+        </View>}
+        {!draft && <Button title="New visit" icon="+" action={()=>begin('field')} />}
+        <MenuRow title="Past visits" icon="◷" action={()=>begin('history')} />
+        {!draft && <MenuRow title="Enter from paper" icon="▤" action={()=>begin('paper')} />}
+        {syncModule && !!syncItems.some(row=>row.state!=='delivered') && <MenuRow title="Visit sync" subtitle="See visits waiting to sync" action={()=>openSync('home')} />}
+        <MenuRow title="Settings & diagnostics" icon="≡" action={()=>setScreen('settings')} />
+      </Frame>;
+    }
+    if(screen==='lake'){
+      const sources = mode === 'history' ? [...samples.map(s=>s.visit.station), ...history.map(v=>v.station), ...stations] : stations;
+      const lakes = Array.from(new Map(sources.map(st=>[visitLakeKey(st), st])).entries());
+      const options=stations.filter(st=>visitLakeKey(st)===lake);
+      return <Frame back={safeReturn}>
+        <Text accessibilityRole="header" style={s.title}>Choose a lake</Text>
+        <Text style={s.body}>{mode==='paper'?'From paper':mode==='history'?'Past visits':'New visit'} · Available offline</Text>
+        {lakes.map(([key,st])=>{
+          const available=stations.filter(item=>visitLakeKey(item)===key);
+          const title=lakes.filter(([,item])=>item.lake===st.lake).length>1 ? `${st.lake} · ${st.organization}` : st.lake;
+          const stationText=available.length===1 ? available[0].name : `${available.length} stations`;
+          return <MenuRow key={key} title={title} subtitle={mode==='history' ? (st.bundledDemo?'Training':undefined) : `${stationText} · Training`}
+            selected={key===lake} disabled={busy||sampleBusy} action={()=>{
+              setLake(key);
+              if(mode==='history'){setSampleFeedback('');setScreen('history');}
+              else if(available.length===1)makeVisit(available[0]);
+            }} />;
+        })}
+        {mode!=='history' && options.length>1 && <View style={s.card}><Text style={s.lead}>Choose a station</Text>
+          {options.map(st=><MenuRow key={st.packId+st.id} title={st.name} subtitle={st.accessMode} action={()=>makeVisit(st)} disabled={busy} />)}
+        </View>}
+        {mode!=='history' && report}
+        {mode==='history' && <>
+          {googleSandbox && (demoSheet
+            ? <Button title={sampleBusy?'Loading samples…':(setups.length ? 'Load standalone demo Sheet samples' : 'Load samples from demo Sheet')} action={()=>void getSamples()} secondary disabled={sampleBusy} />
+            : <Button title="Set up demo Sheet samples" action={()=>openGoogle('lake')} secondary />)}
+          <Text accessibilityLiveRegion="polite" style={s.body}>{sampleFeedback}</Text>
+        </>}
+      </Frame>;
+    }
+    if(screen==='history'){
+      const localRows=sortedHistory(history.filter(v=>visitLakeKey(v.station)===lake));
+      const deliveredLocal = new Set(localRows.filter(v=>syncMap.get(v.id)?.state==='delivered' && syncMap.get(v.id)?.route.target===lakeWorkbook(lakeSetup)).map(v=>v.id));
+      const remoteRows=sortedHistory((lakeSetup ? lakeSamples[lake] ?? [] : samples).map(a=>a.visit)
+        .filter(v=>visitLakeKey(v.station)===lake && !(/^(sample-intake-|sample-form-)/.test(v.id) && deliveredLocal.has(v.id.replace(/^(sample-intake-|sample-form-)/,'')))));
+      return <Frame back={safeReturn}>
+        <Text accessibilityRole="header" style={s.title}>Past visits</Text><Text style={s.lead}>{lakeName}</Text>
+        {lakeSetup && googleSandbox && <><Button title={sampleBusy?'Loading visits…':'Load visits from this lake’s Sheet'} secondary disabled={sampleBusy} action={()=>void getSamples(lakeSetup)} />
+          <Text accessibilityLiveRegion="polite" style={s.body}>{sampleFeedback}</Text></>}
+        <VisitHistoryList localRows={localRows} remoteRows={remoteRows} onLocal={showLocal} onRemote={showRemote} />
+      </Frame>;
+    }
+    if(screen==='saved'&&profile)return <Frame back={safeReturn}>
+      <Text accessibilityRole="header" style={s.title}>{profile.v.status==='partial'?'Partial visit saved':'Visit saved'}</Text>
+      <Text style={s.lead}>{profile.v.station.lake}</Text>
+      <Text style={s.body}>{profile.v.details.date || 'Date unknown'}{profile.v.details.time ? ` · ${profile.v.details.time}` : ' · Time unknown'}</Text>
+      {visitSyncStatus(profile.v,'saved')}
+      <Button title="View saved visit" action={()=>setScreen('profile')} />
       <Button title="Return home" secondary action={()=>setScreen('home')} />
     </Frame>;
-  }
-  if(screen==='station'){
-    const station = draft?.station;
-    if(station)return <Frame back={safeReturn}>
-      <Text accessibilityRole="header" style={s.title}>Station & GPS</Text>
-      <Text style={s.lead}>{station.lake} · {station.name}</Text>
-      <View style={s.card}><Text style={s.label}>Directions · {station.accessMode}</Text>
-        <Text style={s.body}>{station.siteInstructions}</Text>
-        <Text style={s.body}>Buoy: {station.buoyStatus}</Text>
-        <Text style={s.meta}>Training only. Do not navigate using demo pins.</Text></View>
-      <Button title="Continue without location" disabled={busy} action={()=>setScreen('details')} />
-      <MenuRow title={stationExtras?'Hide training tools':'Training GPS & station details'} action={()=>setStationExtras(x=>!x)} />
-      {stationExtras && <>
-      <Text style={s.meta}>Pack revision {station.packRevision}. Test real device GPS in Diagnostics.</Text>
-      <Button title="Check simulated position" action={()=>setSim('good')} secondary />
-      <Button title="Simulate weak location" action={()=>setSim('weak')} secondary />
-      <Button title="Simulate no location" action={()=>setSim('unavailable')} secondary />
-      {sim !== 'none' && <Text accessibilityLiveRegion="polite" style={s.body}>{sim==='unavailable'?'No simulated fix. Continue without GPS.':`${Math.round(distanceMetres(simulateFix(sim,Date.now())!, {latitude:0,longitude:0}))} m from demo pin · simulated accuracy ${simulateFix(sim,Date.now())?.accuracy} m`}</Text>}
-      {sim !== 'none' && sim !== 'unavailable' && draft?.source==='field' && <Button title="Record simulated location" action={()=>nav({location:sim},'details')} disabled={busy} />}
-      </>}
-      {defer ? <Button title="Confirm defer · no sample" secondary disabled={busy} action={()=>void deferVisit()} />
-        : <Button title="Defer visit" secondary disabled={busy} action={()=>setDefer(true)} />}
-      {!!warning && <Text style={s.warning}>{warning}</Text>}
-    </Frame>;
-  }
+    if(screen==='profile'&&profile){
+      const v=profile.v;
+      return <Frame back={safeReturn}>
+        <Text accessibilityRole="header" style={s.title}>Depth profile</Text>
+        <VisitProfileUI visit={v} remote={profile.remote} />
+        {!profile.remote && <View style={s.card}>
+          <Text accessibilityRole="header" style={s.lead}>Visit details</Text>
+          {detailGroups.flatMap<DetailField>(g=>g.fields).filter(f=>v.details[f.key]?.trim()).map(f=><Text key={f.key} style={s.body}>{f.label}: {v.details[f.key]}</Text>)}
+          {!!v.reason&&<Text style={s.body}>Partial reason: {v.reason}</Text>}
+        </View>}
+        {!profile.remote && visitSyncStatus(v,'profile')}
+        {!profile.remote && !syncMap.has(v.id) && <SendDemo key={v.id} visit={v} db={db} file={demoSheet} openSettings={()=>openGoogle('profile')} />}
+        <Button title="Return home" secondary action={()=>setScreen('home')} />
+      </Frame>;
+    }
+    if(screen==='station'){
+      const station = draft?.station;
+      if(station)return <Frame back={safeReturn}>
+        <Text accessibilityRole="header" style={s.title}>Station & GPS</Text>
+        <Text style={s.lead}>{station.lake} · {station.name}</Text>
+        <View style={s.card}><Text style={s.label}>Directions · {station.accessMode}</Text>
+          <Text style={s.body}>{station.siteInstructions}</Text>
+          <Text style={s.body}>Buoy: {station.buoyStatus}</Text>
+          <Text style={s.meta}>Training only. Do not navigate using demo pins.</Text></View>
+        <Button title="Continue without location" disabled={busy} action={()=>setScreen('details')} />
+        <MenuRow title={stationExtras?'Hide training tools':'Training GPS & station details'} action={()=>setStationExtras(x=>!x)} />
+        {stationExtras && <>
+        <Text style={s.meta}>Pack revision {station.packRevision}. Test real device GPS in Diagnostics.</Text>
+        <Button title="Check simulated position" action={()=>setSim('good')} secondary />
+        <Button title="Simulate weak location" action={()=>setSim('weak')} secondary />
+        <Button title="Simulate no location" action={()=>setSim('unavailable')} secondary />
+        {sim !== 'none' && <Text accessibilityLiveRegion="polite" style={s.body}>{sim==='unavailable'?'No simulated fix. Continue without GPS.':`${Math.round(distanceMetres(simulateFix(sim,Date.now())!, {latitude:0,longitude:0}))} m from demo pin · simulated accuracy ${simulateFix(sim,Date.now())?.accuracy} m`}</Text>}
+        {sim !== 'none' && sim !== 'unavailable' && draft?.source==='field' && <Button title="Record simulated location" action={()=>nav({location:sim},'details')} disabled={busy} />}
+        </>}
+        {defer ? <Button title="Confirm defer · no sample" secondary disabled={busy} action={()=>void deferVisit()} />
+          : <Button title="Defer visit" secondary disabled={busy} action={()=>setDefer(true)} />}
+        {!!warning && <Text style={s.warning}>{warning}</Text>}
+      </Frame>;
+    }
 
-  if(screen==='details'&&draft)return <VisitDetailsUI draft={draft} navigate={p=>nav(p,p.lastScreen)} edit={(key,value)=>{
-    if(key==='date'||key==='time')setAcceptUnknown(false);
-    if(current.current)patch({details:{...current.current.details,[key]:value}});
-  }} saveText={saveText} retry={retry} busy={busy} pause={pause} stationHelp={()=>{setSim('none');setDefer(false);setStationExtras(false);setScreen('station');}} />;
-  if(screen==='depth'&&draft){
-    const obs=draft.observations[draft.cursor];
-    const prior=draft.observations.slice(0,draft.cursor).findLast(o=>observationState(o)==='measured');
-    const belowBottom = !correction.current && skipRemainingDeeper(draft);
-    return <Frame key={`${draft.id}-${draft.cursor}`} compact back={safeReturn}
-      footer={<Button title={correction.current?'Save correction':draft.cursor+1===draft.observations.length?'Save & review':'Save & next depth'} icon="→" action={advanceReading} disabled={busy} />}>
-      {correction.current?<Text style={s.meta}>Editing a reading</Text>:<VisitStepIndicator step={3} title="Depth readings" />}
-      <Text style={s.meta}>{draft.station.lake} · {draft.station.name}{draft.source==='paper'?' · From paper':''}</Text>
-      <View style={s.depthPanel}>
-        <Text accessibilityRole="header" style={s.depth}>{obs.depth||'—'} m</Text>
-        <Text style={s.meta}>Depth {draft.cursor+1} of {draft.observations.length}{prior?` · Last saved: ${prior.depth} m`:''}</Text>
-      </View>
-      <View style={s.detailField}>
-        <Text style={s.label}>Temperature (°C)</Text>
-        <TextInput accessibilityLabel="Temperature in degrees Celsius" keyboardType={numberKeyboard} style={[s.input, s.readingInput]} value={obs.temperature} maxLength={32} editable={!busy} onChangeText={v=>typeReading('temperature',v)} />
-      </View>
-      <View style={s.detailField}>
-        <Text style={s.label}>Dissolved oxygen (mg/L)</Text>
-        <TextInput accessibilityLabel="Dissolved oxygen in milligrams per litre" keyboardType={numberKeyboard} style={[s.input, s.readingInput]} value={obs.oxygen} maxLength={32} editable={!busy} onChangeText={v=>typeReading('oxygen',v)} />
-      </View>
-      {save !== 'saved' && report}
+    if(screen==='details'&&draft)return <VisitDetailsUI draft={draft} navigate={p=>nav(p,p.lastScreen)} edit={(key,value)=>{
+      if(key==='date'||key==='time')setAcceptUnknown(false);
+      if(current.current)patch({details:{...current.current.details,[key]:value}});
+    }} saveText={saveText} retry={retry} busy={busy} pause={pause} stationHelp={()=>{setSim('none');setDefer(false);setStationExtras(false);setScreen('station');}} />;
+    if(screen==='depth'&&draft){
+      const obs=draft.observations[draft.cursor];
+      const prior=draft.observations.slice(0,draft.cursor).findLast(o=>observationState(o)==='measured');
+      const belowBottom = !correction.current && skipRemainingDeeper(draft);
+      return <Frame key={`${draft.id}-${draft.cursor}`} compact back={safeReturn}
+        footer={<Button title={correction.current?'Save correction':draft.cursor+1===draft.observations.length?'Save & review':'Save & next depth'} icon="→" action={advanceReading} disabled={busy} />}>
+        {correction.current?<Text style={s.meta}>Editing a reading</Text>:<VisitStepIndicator step={3} title="Depth readings" />}
+        <Text style={s.meta}>{draft.station.lake} · {draft.station.name}{draft.source==='paper'?' · From paper':''}</Text>
+        <View style={s.depthPanel}>
+          <Text accessibilityRole="header" style={s.depth}>{obs.depth||'—'} m</Text>
+          <Text style={s.meta}>Depth {draft.cursor+1} of {draft.observations.length}{prior?` · Last saved: ${prior.depth} m`:''}</Text>
+        </View>
+        <View style={s.detailField}>
+          <Text style={s.label}>Temperature (°C)</Text>
+          <TextInput accessibilityLabel="Temperature in degrees Celsius" keyboardType={numberKeyboard} style={[s.input, s.readingInput]} value={obs.temperature} maxLength={32} editable={!busy} onChangeText={v=>typeReading('temperature',v)} />
+        </View>
+        <View style={s.detailField}>
+          <Text style={s.label}>Dissolved oxygen (mg/L)</Text>
+          <TextInput accessibilityLabel="Dissolved oxygen in milligrams per litre" keyboardType={numberKeyboard} style={[s.input, s.readingInput]} value={obs.oxygen} maxLength={32} editable={!busy} onChangeText={v=>typeReading('oxygen',v)} />
+        </View>
+        {save !== 'saved' && report}
+        {!!warning&&<Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
+        <Button title="Pause visit" action={pause} icon="Ⅱ" secondary disabled={busy} />
+        <Button title={skipOpen?'Hide skip choices':'Skip this depth'} secondary disabled={busy} action={()=>setSkipOpen(v=>!v)} />
+        {skipOpen&&<View style={s.card}>
+          <Text style={s.meta}>No measurement will be recorded for skipped depths.</Text>
+          <Button title="Not reached" secondary disabled={busy} action={()=>skipCurrent('not-reached')} />
+          <Button title="Not measured" secondary disabled={busy} action={()=>skipCurrent('not-measured')} />
+          {belowBottom && <Button title={`Skip remaining depths below ${draft.details.lakeDepth} m`}
+            secondary disabled={busy} action={()=>applyReading(belowBottom)} />}
+        </View>}
+        <Button title={toolsOpen?'Hide reading tools':'Reading tools'} icon={toolsOpen?'▴':'▾'} action={()=>setToolsOpen(t=>!t)} secondary disabled={busy} />
+        {toolsOpen&&<View style={s.card}>
+          <Button title="Saved depths & corrections" action={()=>openLookup('depth')} secondary disabled={busy||!!correction.current} />
+          <Text style={s.label}>Actual depth (m)</Text>
+          <TextInput accessibilityLabel="Actual depth in metres" keyboardType={numberKeyboard} style={s.input} value={obs.depth} maxLength={32} editable={!busy} onChangeText={v=>typeReading('depth',v)} />
+          <Button title="Add repeat after this depth" secondary disabled={busy||!!correction.current||draft.observations.length>=300} action={()=>{
+            const v=current.current;if(!v)return;
+            const saved=recordObservation(v);if(!saved){setWarning('Save at least one valid measurement before adding a repeat.');return;}
+            const entries=[...saved.observations];entries.splice(v.cursor+1,0,{depth:obs.depth,temperature:'',oxygen:'',recorded:false});
+            nav({observations:entries,cursor:v.cursor+1,lastScreen:'depth'},'depth');
+          }} />
+          <Button title="Review visit now" secondary disabled={busy||!!correction.current} action={()=>nav({lastScreen:'review'},'review')} />
+          <BackLink label="Discard unfinished visit" danger action={()=>discardPreview('depth')} />
+        </View>}
+      </Frame>;
+    }
+    if(screen==='lookup'&&draft)return <Frame back={safeReturn}>
+      {renderHeading('Depth readings')}
+      {draft.observations.map((o,i)=><MenuRow key={i} title={`${o.depth||'Unspecified'} m`}
+        subtitle={observationState(o)==='measured' ? [o.temperature&&`${o.temperature} °C`,o.oxygen&&`${o.oxygen} mg/L`].filter(Boolean).join(' · ')
+          : observationState(o)==='unfinished'?'Unfinished':o.skipReason?skipReasonLabel[o.skipReason]:'Skipped'}
+        disabled={busy} action={()=>{
+          correction.current={cursor:draft.cursor,returnTo:lookupReturn};
+          setToolsOpen(false);setSkipOpen(false);nav({cursor:i,lastScreen:'depth'},'depth');
+        }} />)}
+    </Frame>;
+    if(screen==='review'&&draft){
+      const {measured,skipped,unfinished}=summarizeObservations(draft.observations);
+      const sampling=samplingTimeStatus(draft.details);
+      const canSaveTime=sampling==='complete'||(sampling==='missing'&&acceptUnknown);
+      return <Frame back={safeReturn}>{renderHeading('Review visit')}
+        <VisitStepIndicator step={4} title="Review" />{save!=='saved'&&report}
+        <View style={s.card}>
+          <Text style={s.label}>{measured} measured · {skipped} skipped · {unfinished} unfinished</Text>
+          <Text style={s.body}>{draft.details.date||'Date unknown'} · {draft.details.time||'Time unknown'}</Text>
+          {!!draft.details.lakeDepth && <Text style={s.meta}>Lake depth at site: {draft.details.lakeDepth} m</Text>}
+          {!!draft.details.airTemp && <Text style={s.meta}>Air: {draft.details.airTemp} °C</Text>}
+          <MenuRow title="Review or correct readings" action={()=>openLookup('review')} disabled={busy} />
+          <MenuRow title="Edit visit details" action={()=>nav({lastScreen:'details',section:0},'details')} disabled={busy} />
+        </View>
+        {sampling==='invalid' && <Text style={s.warning}>Correct the sampling date or time. Leave it blank if unknown.</Text>}
+        {sampling==='missing' && <Pressable accessibilityRole="checkbox" accessibilityState={{checked:acceptUnknown}}
+          onPress={()=>setAcceptUnknown(x=>!x)} style={s.menuRow}>
+          <Text style={s.label}>{acceptUnknown?'☑':'☐'}  Save locally with unknown date or time</Text>
+        </Pressable>}
+        {draft.source==='paper'&&history.some(v=>v.station.id===draft.station.id&&!!v.details.date&&v.details.date===draft.details.date)&&
+          <Text style={s.warning}>A saved visit has this station and date. Check for overlap before saving.</Text>}
+        {!measured && <Text style={s.meta}>Add at least one measurement to save a visit.</Text>}
+        {!!unfinished && <Text style={s.meta}>Finish the remaining depths, mark them skipped, or finish partial.</Text>}
+        {!!syncRoute(draft) && sampling==='complete' && <Text style={s.meta}>Finishing saves on this phone and queues this visit for the connected intake Sheet.</Text>}
+        <Button title="Save visit" secondary={!!unfinished} disabled={busy||!!unfinished||!measured||!canSaveTime} action={()=>saveFinished(false)} />
+        <Button title="Finish partial" secondary={!unfinished} disabled={busy||!measured||!canSaveTime}
+          action={()=>{setWarning('');setPartialReason('');setReasonChoice('');setScreen('partial');}} />
+        <Button title="Pause visit" secondary disabled={busy} action={pause} />
+        <BackLink label="Discard unfinished visit" danger action={()=>discardPreview('review')} />
+        {!!warning && <Text style={s.warning}>{warning}</Text>}
+      </Frame>;
+    }
+    if(screen==='partial'&&draft)return <Frame back={safeReturn}>
+      {renderHeading('Finish partial')}
+      <Text style={s.body}>Keep the readings you took. Unrecorded measurements stay blank.</Text>
+      <Text style={s.label}>Why are you stopping?</Text>
+      {['Conditions or safety','Equipment issue','Time or access','Other'].map(reason=>
+        <MenuRow key={reason} title={reason} selected={reasonChoice===reason} action={()=>setReasonChoice(reason)} disabled={busy} />)}
+      {reasonChoice==='Other' && <TextInput accessibilityLabel="Reason for finishing partial" style={s.input}
+        maxLength={120} value={partialReason} onChangeText={setPartialReason} editable={!busy} />}
       {!!warning&&<Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
-      <Button title="Pause visit" action={pause} icon="Ⅱ" secondary disabled={busy} />
-      <Button title={skipOpen?'Hide skip choices':'Skip this depth'} secondary disabled={busy} action={()=>setSkipOpen(v=>!v)} />
-      {skipOpen&&<View style={s.card}>
-        <Text style={s.meta}>No measurement will be recorded for skipped depths.</Text>
-        <Button title="Not reached" secondary disabled={busy} action={()=>skipCurrent('not-reached')} />
-        <Button title="Not measured" secondary disabled={busy} action={()=>skipCurrent('not-measured')} />
-        {belowBottom && <Button title={`Skip remaining depths below ${draft.details.lakeDepth} m`}
-          secondary disabled={busy} action={()=>applyReading(belowBottom)} />}
-      </View>}
-      <Button title={toolsOpen?'Hide reading tools':'Reading tools'} icon={toolsOpen?'▴':'▾'} action={()=>setToolsOpen(t=>!t)} secondary disabled={busy} />
-      {toolsOpen&&<View style={s.card}>
-        <Button title="Saved depths & corrections" action={()=>openLookup('depth')} secondary disabled={busy||!!correction.current} />
-        <Text style={s.label}>Actual depth (m)</Text>
-        <TextInput accessibilityLabel="Actual depth in metres" keyboardType={numberKeyboard} style={s.input} value={obs.depth} maxLength={32} editable={!busy} onChangeText={v=>typeReading('depth',v)} />
-        <Button title="Add repeat after this depth" secondary disabled={busy||!!correction.current||draft.observations.length>=300} action={()=>{
-          const v=current.current;if(!v)return;
-          const saved=recordObservation(v);if(!saved){setWarning('Save at least one valid measurement before adding a repeat.');return;}
-          const entries=[...saved.observations];entries.splice(v.cursor+1,0,{depth:obs.depth,temperature:'',oxygen:'',recorded:false});
-          nav({observations:entries,cursor:v.cursor+1,lastScreen:'depth'},'depth');
-        }} />
-        <Button title="Review visit now" secondary disabled={busy||!!correction.current} action={()=>nav({lastScreen:'review'},'review')} />
-        <BackLink label="Discard unfinished visit" danger action={()=>discardPreview('depth')} />
-      </View>}
+      <Button title={syncRoute(draft) && samplingTimeStatus(draft.details)==='complete'?'Save partial and sync':'Save partial on this phone'} action={()=>saveFinished(true)} disabled={busy||!reasonChoice||(reasonChoice==='Other'&&!partialReason.trim())} />
+      <Button title="Pause instead" action={pause} secondary disabled={busy} />
     </Frame>;
+    return <Frame><Button title="Return home" action={()=>setScreen('home')} /></Frame>;
   }
-  if(screen==='lookup'&&draft)return <Frame back={safeReturn}>
-    {renderHeading('Depth readings')}
-    {draft.observations.map((o,i)=><MenuRow key={i} title={`${o.depth||'Unspecified'} m`}
-      subtitle={observationState(o)==='measured' ? [o.temperature&&`${o.temperature} °C`,o.oxygen&&`${o.oxygen} mg/L`].filter(Boolean).join(' · ')
-        : observationState(o)==='unfinished'?'Unfinished':o.skipReason?skipReasonLabel[o.skipReason]:'Skipped'}
-      disabled={busy} action={()=>{
-        correction.current={cursor:draft.cursor,returnTo:lookupReturn};
-        setToolsOpen(false);setSkipOpen(false);nav({cursor:i,lastScreen:'depth'},'depth');
-      }} />)}
-  </Frame>;
-  if(screen==='review'&&draft){
-    const {measured,skipped,unfinished}=summarizeObservations(draft.observations);
-    const sampling=samplingTimeStatus(draft.details);
-    const canSaveTime=sampling==='complete'||(sampling==='missing'&&acceptUnknown);
-    return <Frame back={safeReturn}>{renderHeading('Review visit')}
-      <VisitStepIndicator step={4} title="Review" />{save!=='saved'&&report}
-      <View style={s.card}>
-        <Text style={s.label}>{measured} measured · {skipped} skipped · {unfinished} unfinished</Text>
-        <Text style={s.body}>{draft.details.date||'Date unknown'} · {draft.details.time||'Time unknown'}</Text>
-        {!!draft.details.lakeDepth && <Text style={s.meta}>Lake depth at site: {draft.details.lakeDepth} m</Text>}
-        {!!draft.details.airTemp && <Text style={s.meta}>Air: {draft.details.airTemp} °C</Text>}
-        <MenuRow title="Review or correct readings" action={()=>openLookup('review')} disabled={busy} />
-        <MenuRow title="Edit visit details" action={()=>nav({lastScreen:'details',section:0},'details')} disabled={busy} />
-      </View>
-      {sampling==='invalid' && <Text style={s.warning}>Correct the sampling date or time. Leave it blank if unknown.</Text>}
-      {sampling==='missing' && <Pressable accessibilityRole="checkbox" accessibilityState={{checked:acceptUnknown}}
-        onPress={()=>setAcceptUnknown(x=>!x)} style={s.menuRow}>
-        <Text style={s.label}>{acceptUnknown?'☑':'☐'}  Save locally with unknown date or time</Text>
-      </Pressable>}
-      {draft.source==='paper'&&history.some(v=>v.station.id===draft.station.id&&!!v.details.date&&v.details.date===draft.details.date)&&
-        <Text style={s.warning}>A saved visit has this station and date. Check for overlap before saving.</Text>}
-      {!measured && <Text style={s.meta}>Add at least one measurement to save a visit.</Text>}
-      {!!unfinished && <Text style={s.meta}>Finish the remaining depths, mark them skipped, or finish partial.</Text>}
-      {!!syncRoute(draft) && sampling==='complete' && <Text style={s.meta}>Finishing saves on this phone and queues this visit for the connected intake Sheet.</Text>}
-      <Button title="Save visit" secondary={!!unfinished} disabled={busy||!!unfinished||!measured||!canSaveTime} action={()=>saveFinished(false)} />
-      <Button title="Finish partial" secondary={!unfinished} disabled={busy||!measured||!canSaveTime}
-        action={()=>{setWarning('');setPartialReason('');setReasonChoice('');setScreen('partial');}} />
-      <Button title="Pause visit" secondary disabled={busy} action={pause} />
-      <BackLink label="Discard unfinished visit" danger action={()=>discardPreview('review')} />
-      {!!warning && <Text style={s.warning}>{warning}</Text>}
-    </Frame>;
-  }
-  if(screen==='partial'&&draft)return <Frame back={safeReturn}>
-    {renderHeading('Finish partial')}
-    <Text style={s.body}>Keep the readings you took. Unrecorded measurements stay blank.</Text>
-    <Text style={s.label}>Why are you stopping?</Text>
-    {['Conditions or safety','Equipment issue','Time or access','Other'].map(reason=>
-      <MenuRow key={reason} title={reason} selected={reasonChoice===reason} action={()=>setReasonChoice(reason)} disabled={busy} />)}
-    {reasonChoice==='Other' && <TextInput accessibilityLabel="Reason for finishing partial" style={s.input}
-      maxLength={120} value={partialReason} onChangeText={setPartialReason} editable={!busy} />}
-    {!!warning&&<Text accessibilityLiveRegion="polite" style={s.warning}>{warning}</Text>}
-    <Button title={syncRoute(draft) && samplingTimeStatus(draft.details)==='complete'?'Save partial and sync':'Save partial on this phone'} action={()=>saveFinished(true)} disabled={busy||!reasonChoice||(reasonChoice==='Other'&&!partialReason.trim())} />
-    <Button title="Pause instead" action={pause} secondary disabled={busy} />
-  </Frame>;
-  return <Frame><Button title="Return home" action={()=>setScreen('home')} /></Frame>;
 }
 
 function Bootstrap() {
