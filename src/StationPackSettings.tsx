@@ -8,7 +8,8 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { compareStationPack, MAX_STATION_PACK_BYTES, parseStationPack, stationPackKey, type StationPack, type StationPackErrorCode } from './station-pack.ts';
 import { installStationPack, loadLakeSetups, loadStationPack } from './station-pack-storage.ts';
 
-type Props = { db: SQLiteDatabase; activePack: StationPack | null; setups: StationPack[]; onChanged: (pack: StationPack) => void; onBack: () => void };
+export type OpenedLakeFile = { status: 'ready'; text: string } | { status: 'too-large' | 'unreadable' };
+type Props = { openedFile?: OpenedLakeFile; saveLock?: { current: boolean }; db: SQLiteDatabase; activePack: StationPack | null; setups: StationPack[]; onChanged: (pack: StationPack) => void; onBack: () => void };
 type Preview = { pack: StationPack; brandingFallback: boolean; previous: StationPack | null };
 type ImportStep = 'overview' | 'source' | 'link';
 const INK = '#102b38';
@@ -41,7 +42,7 @@ function Button({label, onPress, disabled, secondary = false}: {
     <Text style={[styles.buttonLabel, secondary && styles.secondaryLabel]}>{label}</Text>
   </Pressable>;
 }
-export function StationPackSettings({db, activePack, setups, onChanged, onBack}: Props) {
+export function StationPackSettings({db, activePack, setups, onChanged, onBack, openedFile, saveLock}: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -57,8 +58,26 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
     open?.abort();
   }, []);
 
+  useEffect(() => {
+    if (!openedFile) return;
+    if (openedFile.status !== 'ready') {
+      setMessage(openedFile.status === 'too-large' ? parseMessage['too-large'] :
+        'Could not read the lake file. Save it to Files, then try again. Existing lake data is unchanged.');
+      return;
+    }
+    let current = true;
+    setBusy(true);
+    void preparePreview(openedFile.text, () => current).catch(() => {
+      if (current) setMessage('Could not preview the lake data. The current pack is unchanged.');
+    }).finally(() => {
+      if (current) setBusy(false);
+    });
+    return () => { current = false; };
+  }, [openedFile, db]);
+
   async function preparePreview(text: string, isCurrent = () => true): Promise<boolean> {
     const parsed = parseStationPack(text);
+    if (!isCurrent()) return false;
     if (!parsed.ok) { setMessage(parseMessage[parsed.code]); return false; }
     // Re-read current state before preview; a confirmation never silently replaces this revision.
     const previous = await loadStationPack(db);
@@ -133,6 +152,7 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
   async function confirm() {
     if (!preview || inFlight.current) return;
     inFlight.current = true; setBusy(true); setMessage('');
+    if (saveLock) saveLock.current = true;
     try {
       const result = await installStationPack(db, preview.pack, preview.previous);
       if (result === 'older' || result === 'conflict' || result === 'stale-preview' || result === 'storage-limit') {
@@ -149,6 +169,7 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
     } catch {
       setMessage('Could not save on this phone. Try again. Previously loaded lake data is unchanged.');
     } finally {
+      if (saveLock) saveLock.current = false;
       inFlight.current = false; setBusy(false);
     }
   }
@@ -157,6 +178,7 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
     setStep(next); setMessage(''); setUrl('');
   }
   function dismissPreview() {
+    if (openedFile) { onBack(); return; }
     setPreview(null); go('overview'); setMessage('Existing lake data is unchanged.');
   }
 
@@ -210,7 +232,7 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
           {pack.stations.length > 3 && <Button label={showStations ? 'Hide additional stations' : 'Show all stations'}
             onPress={() => setShowStations(value => !value)} disabled={busy} secondary />}
         </View>
-      </> : step === 'overview' ? <>
+      </> : openedFile ? null : step === 'overview' ? <>
         <Text style={styles.body}>Lake data stays on this phone and works offline.</Text>
         <View style={styles.card}>
           <Text accessibilityRole="header" style={styles.lead}>Lakes on this phone</Text>
@@ -232,7 +254,7 @@ export function StationPackSettings({db, activePack, setups, onChanged, onBack}:
       {preview ? <>
         <Button label="Use this pack" onPress={() => void confirm()} disabled={busy} />
         <Button label="Cancel import" onPress={dismissPreview} disabled={busy} secondary />
-      </> : step === 'overview' ? <>
+      </> : openedFile ? <Button label="Done" onPress={onBack} disabled={busy} secondary /> : step === 'overview' ? <>
         <Button label="Add lake" onPress={() => go('source')} disabled={busy} />
         <Button label="Back to Settings" onPress={onBack} disabled={busy} secondary />
       </> : step === 'source' ? <>

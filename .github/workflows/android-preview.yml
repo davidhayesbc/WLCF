@@ -8,6 +8,7 @@ on:
       - 'index.ts'
       - 'src/**'
       - 'modules/**'
+      - 'plugins/**'
       - 'fixtures/**'
       - 'design/fixtures/test-wlcf-organization-pack.json'
       - 'tests/**'

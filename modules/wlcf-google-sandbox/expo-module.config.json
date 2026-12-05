@@ -1,4 +1,11 @@
 {
-  "platforms": ["android"],
-  "android": { "modules": ["ca.whistlerlakes.wlcf.sandbox.GoogleSandboxModule"] }
+  "platforms": [
+    "android"
+  ],
+  "android": {
+    "modules": [
+      "ca.whistlerlakes.wlcf.sandbox.GoogleSandboxModule",
+      "ca.whistlerlakes.wlcf.sandbox.LakeFileModule"
+    ]
+  }
 }
